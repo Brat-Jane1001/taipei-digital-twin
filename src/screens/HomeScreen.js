@@ -29,75 +29,81 @@ export default function HomeScreen({ navigation }) {
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-        <View style={styles.content}>
-          {/* Logo */}
-          <Text style={styles.logo}>🗺️</Text>
-          
-          {/* Title */}
-          <Text style={styles.title}>Taipei Digital Twin</Text>
-          <Text style={styles.subtitle}>台北數位孿生</Text>
-          
-          {/* Description */}
-          <Text style={styles.description}>
-            Explore Taipei like never before with immersive 3D maps,
-            AI-powered recommendations, and historical insights
-          </Text>
-          
-          {/* Features */}
-          <View style={styles.features}>
-            <View style={styles.feature}>
-              <Text style={styles.featureIcon}>🏙️</Text>
-              <Text style={styles.featureText}>3D Real Map</Text>
-            </View>
-            <View style={styles.feature}>
-              <Text style={styles.featureIcon}>🎯</Text>
-              <Text style={styles.featureText}>Tinder-style Events</Text>
-            </View>
-            <View style={styles.feature}>
-              <Text style={styles.featureIcon}>🏛️</Text>
-              <Text style={styles.featureText}>Historical Sites</Text>
-            </View>
-            <View style={styles.feature}>
-              <Text style={styles.featureIcon}>🎤</Text>
-              <Text style={styles.featureText}>Voice Guide</Text>
-            </View>
-          </View>
-          
-          {/* Start Button */}
-          <TouchableOpacity
-            style={styles.startButton}
-            onPress={() => navigation.navigate('Map')}
-          >
-            <Text style={styles.startButtonText}>Start Exploring</Text>
-          </TouchableOpacity>
-          
-          {/* Secondary Button */}
-          <TouchableOpacity
-            style={styles.eventsButton}
-            onPress={() => navigation.navigate('Events')}
-          >
-            <Text style={styles.eventsButtonText}>Browse Events</Text>
-          </TouchableOpacity>
-<<<<<<< Updated upstream
-=======
+          <View style={styles.content}>
+            {/* Logo */}
+            <Text style={styles.logo}>🗺️</Text>
 
-          {/* Quick actions */}
-          <View style={styles.quickRow}>
-            <TouchableOpacity style={styles.quickBtn} onPress={() => navigation.navigate('Meetups')}>
-              <Text style={styles.quickIcon}>👥</Text>
-              <Text style={styles.quickText}>Meetups</Text>
+            {/* Title */}
+            <Text style={styles.title}>Taipei Digital Twin</Text>
+            <Text style={styles.subtitle}>台北數位孿生</Text>
+
+            {/* Description */}
+            <Text style={styles.description}>
+              Explore Taipei like never before with immersive 3D maps,
+              AI-powered recommendations, and historical insights
+            </Text>
+
+            {/* Features */}
+            <View style={styles.features}>
+              <View style={styles.feature}>
+                <Text style={styles.featureIcon}>🏙️</Text>
+                <Text style={styles.featureText}>3D Real Map</Text>
+              </View>
+              <View style={styles.feature}>
+                <Text style={styles.featureIcon}>🎯</Text>
+                <Text style={styles.featureText}>Tinder-style Events</Text>
+              </View>
+              <View style={styles.feature}>
+                <Text style={styles.featureIcon}>🏛️</Text>
+                <Text style={styles.featureText}>Historical Sites</Text>
+              </View>
+              <View style={styles.feature}>
+                <Text style={styles.featureIcon}>🎤</Text>
+                <Text style={styles.featureText}>Voice Guide</Text>
+              </View>
+            </View>
+
+            {/* Start Button */}
+            <TouchableOpacity
+              style={styles.startButton}
+              onPress={() => navigation.navigate('Map')}
+            >
+              <Text style={styles.startButtonText}>Start Exploring</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.quickBtn} onPress={() => navigation.navigate('Trips')}>
-              <Text style={styles.quickIcon}>🧳</Text>
-              <Text style={styles.quickText}>Trips</Text>
+
+            {/* Secondary Button */}
+            <TouchableOpacity
+              style={styles.eventsButton}
+              onPress={() => navigation.navigate('Events')}
+            >
+              <Text style={styles.eventsButtonText}>Browse Events</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.quickBtn} onPress={() => navigation.navigate('Weather')}>
-              <Text style={styles.quickIcon}>🌤️</Text>
-              <Text style={styles.quickText}>Weather</Text>
-            </TouchableOpacity>
+
+            {/* Quick actions */}
+            <View style={styles.quickRow}>
+              <TouchableOpacity
+                style={styles.quickBtn}
+                onPress={() => navigation.navigate('MainExplore')}
+              >
+                <Text style={styles.quickIcon}>🧭</Text>
+                <Text style={styles.quickText}>Explore</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.quickBtn}
+                onPress={() => navigation.navigate('Trips')}
+              >
+                <Text style={styles.quickIcon}>🧳</Text>
+                <Text style={styles.quickText}>Trips</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.quickBtn}
+                onPress={() => navigation.navigate('Weather')}
+              >
+                <Text style={styles.quickIcon}>🌤️</Text>
+                <Text style={styles.quickText}>Weather</Text>
+              </TouchableOpacity>
+            </View>
           </View>
->>>>>>> Stashed changes
-        </View>
         </ScrollView>
       </View>
     </ImageBackground>
@@ -116,6 +122,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
+  },
+  scroll: {
+    width: '100%',
+  },
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 20,
   },
   content: {
     alignItems: 'center',
@@ -189,16 +204,11 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 300,
   },
-<<<<<<< Updated upstream
-=======
-  scroll: {
-    width: '100%',
-  },
-  scrollContent: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 20,
+  eventsButtonText: {
+    color: '#3b82f6',
+    fontSize: 18,
+    fontWeight: 'bold',
+    textAlign: 'center',
   },
   quickRow: {
     flexDirection: 'row',
@@ -224,12 +234,5 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: 'bold',
     marginTop: 2,
-  },
->>>>>>> Stashed changes
-  eventsButtonText: {
-    color: '#3b82f6',
-    fontSize: 18,
-    fontWeight: 'bold',
-    textAlign: 'center',
   },
 });

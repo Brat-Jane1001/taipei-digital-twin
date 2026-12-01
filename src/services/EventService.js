@@ -8,7 +8,7 @@ import LocationService from './LocationService';
 // ===== 部署後換成你的 Render URL =====
 // 本機測試用：'http://你電腦的IP:3000'
 // 部署後用：'https://你的專案名稱.onrender.com'
-const API_BASE = 'https://taipei-backend-ib04.onrender.com';
+const API_BASE = 'https://tpdgt.onrender.com';
 
 class EventService {
 

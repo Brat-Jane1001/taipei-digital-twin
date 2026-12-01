@@ -41,20 +41,16 @@ import VoiceGuide from '../components/VoiceGuide';
 import GeofenceAlert from '../components/GeofenceAlert';
 
 import EventService from '../services/EventService';
-<<<<<<< Updated upstream
-=======
-import MeetupService from '../services/MeetupService';
 import BusService from '../services/BusService';
->>>>>>> Stashed changes
 import LocationService from '../services/LocationService';
 import { useAppStore } from '../store/appStore';
 
 const { width, height } = Dimensions.get('window');
 
 // ===== 填入你的 Token =====
-const MAPBOX_TOKEN   = '';
-const TDX_CLIENT_ID  = '';
-const TDX_CLIENT_SECRET = '';
+const MAPBOX_TOKEN      = 'pk.eyJ1IjoiY29vbGVzdDEwMDEiLCJhIjoiY21uYmY2cnNpMHRiaDJxcTI4NHRmbnB2MSJ9.wFN8MhodEVQ04Rp17A4V8A';
+const TDX_CLIENT_ID     = 'S11255032-8872eaaa-4683-4455';
+const TDX_CLIENT_SECRET = 'd326d04e-c017-494d-bb7b-cea593b68eba';
 const GEOFENCE_RADIUS_KM = 0.1;
 
 // ===== 捷運站靜態資料 =====
@@ -77,7 +73,6 @@ const MRT_STATIONS = [
 
 // ============================================================
 // Apple Maps 風格頂部轉彎 Banner
-// 大字距離 + SVG 轉彎箭頭 + 路名（仿照 Apple Maps）
 // ============================================================
 function TopNavBanner({ step, nextStep, slideAnim }) {
   if (!step) return null;
@@ -96,13 +91,11 @@ function TopNavBanner({ step, nextStep, slideAnim }) {
     return instr;
   };
 
-  // SVG 轉彎箭頭（明確方向）
   const ArrowSVG = ({ modifier, type, size = 52 }) => {
     const s = size;
     if (type === 'arrive') {
       return <Text style={{ fontSize: s * 0.65 }}>🏁</Text>;
     }
-    // 直行
     if (!modifier || modifier === 'straight') {
       return (
         <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
@@ -110,7 +103,6 @@ function TopNavBanner({ step, nextStep, slideAnim }) {
         </View>
       );
     }
-    // 左轉
     if (modifier === 'left' || modifier === 'sharp left') {
       return (
         <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
@@ -118,7 +110,6 @@ function TopNavBanner({ step, nextStep, slideAnim }) {
         </View>
       );
     }
-    // 右轉
     if (modifier === 'right' || modifier === 'sharp right') {
       return (
         <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
@@ -126,7 +117,6 @@ function TopNavBanner({ step, nextStep, slideAnim }) {
         </View>
       );
     }
-    // 稍微左
     if (modifier === 'slight left') {
       return (
         <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
@@ -134,7 +124,6 @@ function TopNavBanner({ step, nextStep, slideAnim }) {
         </View>
       );
     }
-    // 稍微右
     if (modifier === 'slight right') {
       return (
         <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
@@ -142,7 +131,6 @@ function TopNavBanner({ step, nextStep, slideAnim }) {
         </View>
       );
     }
-    // U 迴轉
     if (modifier === 'uturn') {
       return (
         <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
@@ -157,7 +145,6 @@ function TopNavBanner({ step, nextStep, slideAnim }) {
     );
   };
 
-  // 小箭頭（下一步預覽）
   const SmallArrow = ({ modifier, type }) => {
     const chars = {
       'left': '↰', 'sharp left': '↰',
@@ -173,12 +160,9 @@ function TopNavBanner({ step, nextStep, slideAnim }) {
     <Animated.View style={[nav.topBanner, { transform: [{ translateY: slideAnim }] }]}>
       <SafeAreaView>
         <View style={nav.topRow}>
-          {/* 左：SVG 轉彎箭頭 */}
           <View style={nav.arrowBox}>
             <ArrowSVG modifier={step.modifier} type={step.type} size={50} />
           </View>
-
-          {/* 中：距離 + 路名 */}
           <View style={nav.infoBox}>
             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}>
               <Text style={nav.distNum}>{dist}</Text>
@@ -188,8 +172,6 @@ function TopNavBanner({ step, nextStep, slideAnim }) {
               {getStreetName(step.instruction)}
             </Text>
           </View>
-
-          {/* 右：下一步小預覽 */}
           {nextStep && (
             <View style={nav.nextBox}>
               <Text style={nav.nextLabel}>接著</Text>
@@ -197,8 +179,6 @@ function TopNavBanner({ step, nextStep, slideAnim }) {
             </View>
           )}
         </View>
-
-        {/* 完整指示文字 */}
         <Text style={nav.fullInstr} numberOfLines={1}>
           {step.instruction}
         </Text>
@@ -209,7 +189,6 @@ function TopNavBanner({ step, nextStep, slideAnim }) {
 
 // ============================================================
 // Apple Maps 底部 ETA 條
-// 抵達時間 | 分鐘 | 公里 + 結束按鈕
 // ============================================================
 function BottomETABar({ route, currentStepIdx, targetEvent, onEndRoute, slideAnim }) {
   if (!route) return null;
@@ -223,36 +202,30 @@ function BottomETABar({ route, currentStepIdx, targetEvent, onEndRoute, slideAni
 
   return (
     <Animated.View style={[nav.bottomBar, { transform: [{ translateY: slideAnim }] }]}>
-      {/* 進度條 */}
       <View style={nav.progressTrack}>
         <View style={[nav.progressFill, { width: `${progress * 100}%` }]} />
       </View>
 
       <View style={nav.bottomRow}>
-        {/* ETA */}
         <View style={nav.etaBlock}>
           <Text style={nav.etaBig}>{eta}</Text>
           <Text style={nav.etaSub}>抵達</Text>
         </View>
         <View style={nav.etaDivider} />
-        {/* 分鐘 */}
         <View style={nav.etaBlock}>
           <Text style={nav.etaBig}>{mins}</Text>
           <Text style={nav.etaSub}>分鐘</Text>
         </View>
         <View style={nav.etaDivider} />
-        {/* 公里 */}
         <View style={nav.etaBlock}>
           <Text style={nav.etaBig}>{km}</Text>
           <Text style={nav.etaSub}>公里</Text>
         </View>
-        {/* 結束按鈕 */}
         <TouchableOpacity style={nav.endBtn} onPress={onEndRoute}>
           <Text style={nav.endBtnText}>結束</Text>
         </TouchableOpacity>
       </View>
 
-      {/* 目的地名稱 */}
       {targetEvent && (
         <Text style={nav.destName} numberOfLines={1}>
           {targetEvent.tags?.includes('food') ? '🍜 ' :
@@ -268,7 +241,7 @@ function BottomETABar({ route, currentStepIdx, targetEvent, onEndRoute, slideAni
 // ============================================================
 // 主元件
 // ============================================================
-export default function MapScreen({ navigation }) {
+export default function MapScreen({ navigation, route }) {
   const webViewRef = useRef(null);
 
   // GPS
@@ -313,29 +286,11 @@ export default function MapScreen({ navigation }) {
     const t = setTimeout(() => {
       sendToMap('addMrtStations', { stations: MRT_STATIONS });
       sendToMap('addEventMarkers', { events });
-      // 公車：進入頁面時抓一次靜態位置
       fetchBuses();
       fetchBusStops();
     }, 800);
     return () => clearTimeout(t);
   }, [mapReady, events]);
-
-<<<<<<< Updated upstream
-=======
-  // ── 組隊圖釘（已核准的）：地圖就緒時載入，回到此畫面時更新 ──
-  const loadMeetupMarkers = useCallback(async () => {
-    try {
-      const meetups = await MeetupService.list();
-      sendToMap('addMeetupMarkers', { meetups });
-    } catch (e) { console.log('Meetup markers:', e.message); }
-  }, []);
-
-  useEffect(() => {
-    if (!mapReady) return;
-    loadMeetupMarkers();
-    const unsub = navigation.addListener('focus', loadMeetupMarkers);
-    return unsub;
-  }, [mapReady, loadMeetupMarkers, navigation]);
 
   // 從組隊列表按「View on map」進來：飛到該組隊的位置
   useEffect(() => {
@@ -344,12 +299,11 @@ export default function MapScreen({ navigation }) {
     sendToMap('flyTo', { lat: f.lat, lng: f.lng, zoom: 17 });
   }, [route?.params?.focus, mapReady]);
 
-  // ── 追蹤單一路線的公車（從公車鍵盤選路線後進來）──────────
-  // 只畫這條路線的車，用 GPU 圖層，每 15 秒向後端問一次（後端有快取）
-  const [trackRoute, setTrackRoute] = useState(null);   // { city, name, from, to }
+  // ── 追蹤單一路線的公車 ──────────────────────────────────
+  const [trackRoute, setTrackRoute] = useState(null);
   const [trackInfo,  setTrackInfo]  = useState({ count: null, at: null, note: '' });
-  const [tripOnMap,  setTripOnMap]  = useState(null);   // { title, stops: [{name,lat,lng}] }
-  const trackingRef = useRef(false);                    // 追蹤中就不載入全部公車的靜態圖釘
+  const [tripOnMap,  setTripOnMap]  = useState(null);
+  const trackingRef = useRef(false);
 
   useEffect(() => {
     const br = route?.params?.busRoute;
@@ -368,14 +322,13 @@ export default function MapScreen({ navigation }) {
     let first     = true;
     let timer     = null;
 
-    // 靜態的「全部公車」圖釘有 300 個 DOM 元素，追蹤路線時先拿掉
     trackingRef.current = true;
     sendToMap('setBuses', { buses: [] });
     setTrackInfo({ count: null, at: null, note: '' });
 
     const run = async () => {
       if (inflight || cancelled) return;
-      if (AppState.currentState !== 'active' || !navigation.isFocused()) return;   // 背景或被別的畫面蓋住就不抓
+      if (AppState.currentState !== 'active' || !navigation.isFocused()) return;
       inflight = true;
       try {
         const r = await BusService.live(trackRoute.city, trackRoute.name);
@@ -395,7 +348,7 @@ export default function MapScreen({ navigation }) {
 
     run();
     loop();
-    const appSub  = AppState.addEventListener('change', st => { if (st === 'active') run(); });
+    const appSub   = AppState.addEventListener('change', st => { if (st === 'active') run(); });
     const focusSub = navigation.addListener('focus', run);
 
     return () => {
@@ -411,7 +364,7 @@ export default function MapScreen({ navigation }) {
     setTrackRoute(null);
     navigation.setParams({ busRoute: undefined });
     sendToMap('clearRouteBuses', {});
-    fetchBuses();                       // 恢復原本的公車圖釘
+    fetchBuses();
   };
 
   useEffect(() => {
@@ -425,7 +378,6 @@ export default function MapScreen({ navigation }) {
     navigation.setParams({ showTrip: undefined });
   };
 
->>>>>>> Stashed changes
   // ── 位置更新 → DOGE + 地理圍欄 + 導航步驟 ────────────
   useEffect(() => {
     if (!realLocation || !mapReady) return;
@@ -485,7 +437,7 @@ export default function MapScreen({ navigation }) {
     return d.access_token;
   };
 
-  // ── 公車靜態載入（只抓一次，不做移動動畫）────────────
+  // ── 公車靜態載入 ─────────────────────────────────────
   const fetchBuses = async () => {
     if (trackingRef.current) return;
     try {
@@ -514,7 +466,6 @@ export default function MapScreen({ navigation }) {
         }));
 
       console.log('✅ 公車數量:', buses.length);
-      // setBuses = 靜態放置，不做動畫
       sendToMap('setBuses', { buses });
     } catch (e) {
       console.error('Bus fetch error:', e.message);
@@ -581,7 +532,7 @@ export default function MapScreen({ navigation }) {
     });
   }, [events, geofenceEvent, triggeredIds]);
 
-  // ── 定位按鈕（精確重取GPS）──────────────────────────
+  // ── 定位按鈕 ─────────────────────────────────────────
   const handleLocate = async () => {
     setIsLocating(true);
     try {
@@ -593,7 +544,7 @@ export default function MapScreen({ navigation }) {
       const lat = loc.coords.latitude;
       const lng = loc.coords.longitude;
       setRealLocation({ latitude: lat, longitude: lng });
-      sendToMap('flyTo', { lat, lng, zoom: 17 }); // lng 先，lat 後（Mapbox 格式）
+      sendToMap('flyTo', { lat, lng, zoom: 17 });
       speakText('Found your location!');
     } catch (e) {
       console.error('Locate:', e);
@@ -602,7 +553,7 @@ export default function MapScreen({ navigation }) {
     }
   };
 
-  // ── 開始導航（walking → driving fallback）────────────
+  // ── 開始導航 ─────────────────────────────────────────
   const startNavigation = async (event) => {
     if (!realLocation) {
       speakText('Please wait for location detection.');
@@ -613,9 +564,8 @@ export default function MapScreen({ navigation }) {
       setIsNavigating(true);
       setCurrentStepIdx(0);
 
-      let route = null;
+      let navRoute = null;
 
-      // 先試 walking，失敗再試 driving
       for (const profile of ['walking', 'driving']) {
         try {
           const url =
@@ -628,7 +578,7 @@ export default function MapScreen({ navigation }) {
 
           if (data.routes?.length > 0) {
             const rt = data.routes[0];
-            route = {
+            navRoute = {
               geometry: rt.geometry,
               distance: rt.distance,
               duration: rt.duration,
@@ -646,23 +596,22 @@ export default function MapScreen({ navigation }) {
         } catch (_) {}
       }
 
-      if (!route) {
+      if (!navRoute) {
         speakText('Cannot find a route. Please try again.');
         setIsNavigating(false);
         return;
       }
 
-      setNavigationRoute(route);
+      setNavigationRoute(navRoute);
       setNavigationTarget(event);
-      sendToMap('drawRoute', { geometry: route.geometry });
+      sendToMap('drawRoute', { geometry: navRoute.geometry });
       sendToMap('flyTo', { lat: realLocation.latitude, lng: realLocation.longitude, zoom: 17 });
 
-      if (route.steps[0]) speakText(route.steps[0].instruction);
+      if (navRoute.steps[0]) speakText(navRoute.steps[0].instruction);
 
-      // Banner 滑入
       Animated.parallel([
-        Animated.spring(topBannerAnim, { toValue: 0,   tension: 65, friction: 10, useNativeDriver: true }),
-        Animated.spring(bottomBarAnim, { toValue: 0,   tension: 65, friction: 10, useNativeDriver: true }),
+        Animated.spring(topBannerAnim, { toValue: 0, tension: 65, friction: 10, useNativeDriver: true }),
+        Animated.spring(bottomBarAnim, { toValue: 0, tension: 65, friction: 10, useNativeDriver: true }),
       ]).start();
 
     } catch (e) {
@@ -672,7 +621,7 @@ export default function MapScreen({ navigation }) {
     }
   };
 
-  // ── 更新導航步驟（GPS 變化時）────────────────────────
+  // ── 更新導航步驟 ─────────────────────────────────────
   const updateStep = (loc) => {
     if (!navigationRoute?.steps) return;
     let minDist = Infinity, idx = 0;
@@ -718,12 +667,17 @@ export default function MapScreen({ navigation }) {
       const msg = JSON.parse(e.nativeEvent.data);
       switch (msg.type) {
         case 'mapReady':
+          console.log('✅ Mapbox 地圖載入完成');
           setMapReady(true);
           break;
-        case 'eventClicked':
+        case 'mapError':
+          console.error('❌ Mapbox 內部錯誤:', msg.data?.message);
+          break;
+        case 'eventClicked': {
           const ev = events.find(x => x.id === msg.data.id);
           if (ev) { setCurrentEvent(ev); setShowEventDetail(true); }
           break;
+        }
         case 'busStopClicked':
           speakText(`Bus stop: ${msg.data.name}`);
           break;
@@ -753,67 +707,69 @@ export default function MapScreen({ navigation }) {
   <link  href="https://api.mapbox.com/mapbox-gl-js/v3.2.0/mapbox-gl.css" rel="stylesheet">
   <style>
     *{margin:0;padding:0;box-sizing:border-box}
-    body,html{width:100%;height:100%;overflow:hidden;background:#000}
+    body,html{width:100%;height:100%;overflow:hidden;background:#0f172a}
     #map{width:100%;height:100%}
 
-    /* DOGE 小人 */
     .doge{font-size:32px;filter:drop-shadow(0 3px 8px rgba(0,0,0,.7));
           animation:bob 1.6s ease-in-out infinite alternate;cursor:default}
     @keyframes bob{from{transform:translateY(0)}to{transform:translateY(-5px)}}
 
-    /* 公車（半透明，靜態）*/
     .bus-wrap{display:flex;flex-direction:column;align-items:center;cursor:pointer}
     .bus-tag{background:rgba(20,60,180,.8);color:#fff;font-size:8px;font-weight:700;
              padding:1px 4px;border-radius:3px;margin-bottom:1px;white-space:nowrap}
     .bus-svg{opacity:.65}
 
-    /* 公車站牌 */
     .stop-dot{width:9px;height:9px;border-radius:50%;
               background:rgba(255,140,0,.75);border:1.5px solid rgba(255,210,100,.9);cursor:pointer}
 
-    /* 捷運站 */
     .mrt-wrap{position:relative;display:flex;flex-direction:column;align-items:center;cursor:pointer}
     .mrt-dot{width:13px;height:13px;border-radius:50%;border:2px solid white;
              box-shadow:0 1px 5px rgba(0,0,0,.5)}
     .mrt-name{position:absolute;bottom:16px;color:white;font-size:8px;font-weight:700;
               white-space:nowrap;pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,.9)}
 
-    /* 活動標記 */
     .ev-pin{font-size:26px;cursor:pointer;filter:drop-shadow(0 2px 5px rgba(0,0,0,.6))}
     .ev-pin:active{transform:scale(1.2)}
-<<<<<<< Updated upstream
-=======
 
-    /* 行程編號圖釘 */
     .tp-pin{width:26px;height:26px;border-radius:50%;background:#f59e0b;color:#1a1a2e;
             font:700 13px sans-serif;display:flex;align-items:center;justify-content:center;
             border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,.5);cursor:pointer}
 
-    /* 組隊標記（只放數字，不放使用者輸入的文字）*/
     .mt-pin{display:flex;flex-direction:column;align-items:center;cursor:pointer;
             filter:drop-shadow(0 2px 5px rgba(0,0,0,.6))}
     .mt-ico{font-size:26px;line-height:1}
     .mt-cnt{background:#3b82f6;color:#fff;font-size:10px;font-weight:700;
             padding:1px 6px;border-radius:8px;margin-top:-2px;border:1.5px solid #fff}
->>>>>>> Stashed changes
   </style>
 </head>
 <body>
 <div id="map"></div>
 <script>
+function sendRN(type,data){
+  window.ReactNativeWebView?.postMessage(JSON.stringify({type,data}));
+}
+
+window.onerror = function(msg, url, line) {
+  sendRN('mapError', { message: msg + ' (line ' + line + ')' });
+};
+
 mapboxgl.accessToken = '${MAPBOX_TOKEN}';
 
 const map = new mapboxgl.Map({
   container:'map',
-  style:'mapbox://styles/mapbox/standard',
+  style:'mapbox://styles/mapbox/dark-v11',
   center:[121.5065,25.0424], zoom:14, pitch:45, bearing:0,
   minZoom:11, maxZoom:19,
 });
 
-let dogeMk = null;
-const busMks={}, stopMks={}, mrtMks={}, evMks={};
+map.on('error', function(e) {
+  const errMsg = (e && e.error && e.error.message) ? e.error.message : JSON.stringify(e);
+  sendRN('mapError', { message: errMsg });
+});
 
-// ── 單一路線公車：GeoJSON 圖層（GPU 繪製），位置更新時 1 秒內平滑移動 ──
+let dogeMk = null;
+const busMks={}, stopMks={}, mrtMks={}, evMks={}, mtMks={};
+
 let rbReady=false, rbPrev={}, rbAnim=null;
 function arrowImage(color){
   const c=document.createElement('canvas'); c.width=64; c.height=64;
@@ -827,9 +783,9 @@ function ensureBusLayer(){
   map.addImage('bus-arrow-0',arrowImage('#3b82f6'),{pixelRatio:2});
   map.addImage('bus-arrow-1',arrowImage('#f59e0b'),{pixelRatio:2});
   map.addSource('route-buses',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
-  map.addLayer({id:'route-buses-halo',type:'circle',source:'route-buses',slot:'top',
+  map.addLayer({id:'route-buses-halo',type:'circle',source:'route-buses',
     paint:{'circle-radius':16,'circle-color':'#ffffff','circle-opacity':.22}});
-  map.addLayer({id:'route-buses-layer',type:'symbol',source:'route-buses',slot:'top',
+  map.addLayer({id:'route-buses-layer',type:'symbol',source:'route-buses',
     layout:{
       'icon-image':['case',['==',['get','d'],1],'bus-arrow-1','bus-arrow-0'],
       'icon-rotate':['get','h'],
@@ -881,7 +837,6 @@ function clearRouteBuses(){
   if(src) src.setData({type:'FeatureCollection',features:[]});
 }
 
-// ── 行程：編號圖釘 + 虛線（直線連接，不是實際道路路徑）──
 let tripMks=[];
 function clearTripLayer(){
   tripMks.forEach(function(m){ m.remove(); }); tripMks=[];
@@ -892,7 +847,7 @@ function showTripLayer(stops){
   clearTripLayer();
   if(!map.getSource('trip-line')){
     map.addSource('trip-line',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:[]}}});
-    map.addLayer({id:'trip-line-layer',type:'line',source:'trip-line',slot:'top',
+    map.addLayer({id:'trip-line-layer',type:'line',source:'trip-line',
       paint:{'line-color':'#f59e0b','line-width':4,'line-dasharray':[2,1.5],'line-opacity':.95},
       layout:{'line-join':'round','line-cap':'round'}});
   }
@@ -912,23 +867,20 @@ function showTripLayer(stops){
 }
 
 map.on('load',()=>{
-  // 地形
   map.addSource('dem',{type:'raster-dem',url:'mapbox://mapbox.mapbox-terrain-dem-v1',tileSize:512});
   map.setTerrain({source:'dem',exaggeration:1.2});
 
-  // 3D 建築
   map.addLayer({
     id:'bldg',source:'composite','source-layer':'building',
     filter:['==','extrude','true'],type:'fill-extrusion',minzoom:14,
     paint:{
-      'fill-extrusion-color':'#b0b8c8',
+      'fill-extrusion-color':'#64748b',
       'fill-extrusion-height':['get','height'],
       'fill-extrusion-base':['get','min_height'],
-      'fill-extrusion-opacity':0.65,
+      'fill-extrusion-opacity':0.7,
     },
   });
 
-  // 導航路線（外框 + 主線）
   map.addSource('route',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:[]}}});
   map.addLayer({id:'route-bg',  type:'line',source:'route',
     paint:{'line-color':'white','line-width':12,'line-opacity':.3},
@@ -937,7 +889,6 @@ map.on('load',()=>{
     paint:{'line-color':'#1A73E8','line-width':6,'line-opacity':.95},
     layout:{'line-join':'round','line-cap':'round'}});
 
-  // DOGE
   const el=document.createElement('div');
   el.className='doge'; el.innerHTML='🐕';
   dogeMk=new mapboxgl.Marker({element:el,anchor:'bottom'})
@@ -948,22 +899,17 @@ map.on('load',()=>{
 
 window.handleMsg=function({action,data}){
   switch(action){
-
     case 'updateDoge':
       dogeMk?.setLngLat([data.lng,data.lat]);
       break;
 
     case 'flyTo':
-      // Mapbox center 格式：[lng, lat]
       map.flyTo({center:[data.lng,data.lat],zoom:data.zoom||17,pitch:50,duration:1500});
       break;
 
-    // 公車靜態放置（進入頁面/刷新時）
     case 'setBuses':
-      // 清除舊的
       Object.values(busMks).forEach(m=>m.remove());
       Object.keys(busMks).forEach(k=>delete busMks[k]);
-      // 放新的
       data.buses.forEach(b=>{
         const w=document.createElement('div'); w.className='bus-wrap';
         const tag=document.createElement('div'); tag.className='bus-tag';
@@ -1053,8 +999,6 @@ window.handleMsg=function({action,data}){
       });
       break;
 
-<<<<<<< Updated upstream
-=======
     case 'setRouteBuses':   setRouteBuses(data.buses,data.fit); break;
     case 'clearRouteBuses': clearRouteBuses(); break;
     case 'showTrip':        showTripLayer(data.stops); break;
@@ -1075,7 +1019,6 @@ window.handleMsg=function({action,data}){
       });
       break;
 
->>>>>>> Stashed changes
     case 'drawRoute':
       map.getSource('route').setData(data.geometry);
       break;
@@ -1085,21 +1028,16 @@ window.handleMsg=function({action,data}){
       break;
   }
 };
-
-function sendRN(type,data){
-  window.ReactNativeWebView?.postMessage(JSON.stringify({type,data}));
-}
 </script>
 </body>
 </html>`;
 
   return (
     <View style={s.container}>
-
       {/* 地圖 */}
       <WebView
         ref={webViewRef}
-        source={{ html: mapHTML }}
+        source={{ html: mapHTML, baseUrl: 'https://localhost' }}
         style={s.webView}
         onMessage={onWebMsg}
         javaScriptEnabled
@@ -1107,6 +1045,9 @@ function sendRN(type,data){
         originWhitelist={['*']}
         mixedContentMode="always"
         allowUniversalAccessFromFileURLs
+        allowFileAccess
+        androidLayerType="hardware"
+        startInLoadingState
       />
 
       {/* Apple Maps 頂部轉彎 Banner */}
@@ -1164,41 +1105,33 @@ function sendRN(type,data){
               <ActivityIndicator size="small" color="#4A90E2" />
             </View>
           )}
-          {/* 定位按鈕 */}
           <TouchableOpacity
             style={[s.btn, s.btnWhite, isLocating && s.btnLocating]}
             onPress={handleLocate}
           >
             <Text style={s.btnIcon}>🧍</Text>
           </TouchableOpacity>
-          {/* 活動列表 */}
           <TouchableOpacity
             style={[s.btn, s.btnDark]}
             onPress={() => setShowCards(true)}
           >
             <Text style={s.btnIcon}>🎯</Text>
           </TouchableOpacity>
-<<<<<<< Updated upstream
-=======
-          {/* 公車路線鍵盤 */}
           <TouchableOpacity
             style={[s.btn, s.btnDark]}
             onPress={() => navigation.navigate('BusKeypad')}
           >
             <Text style={s.btnIcon}>🚌</Text>
           </TouchableOpacity>
-          {/* 組隊 */}
           <TouchableOpacity
             style={[s.btn, s.btnDark]}
-            onPress={() => navigation.navigate('Meetups')}
+            onPress={() => navigation.navigate('Trips')}
           >
-            <Text style={s.btnIcon}>👥</Text>
+            <Text style={s.btnIcon}>🧳</Text>
           </TouchableOpacity>
->>>>>>> Stashed changes
-          {/* 返回首頁 */}
           <TouchableOpacity
             style={[s.btn, s.btnDark]}
-            onPress={() => navigation.goBack()}
+            onPress={() => navigation.navigate('Home')}
           >
             <Text style={s.btnIcon}>🏠</Text>
           </TouchableOpacity>
@@ -1247,40 +1180,38 @@ function sendRN(type,data){
           }}
         />
       </Modal>
-
     </View>
   );
 }
 
 // ── Styles ────────────────────────────────────────────────
 const s = StyleSheet.create({
-  container:  { flex: 1, backgroundColor: '#000' },
-  webView:    { flex: 1, width, height },
+  container:  { flex: 1, width, height, backgroundColor: '#0f172a' },
+  webView:    { flex: 1, width, height, backgroundColor: '#0f172a' },
   hudStack:   { position: 'absolute', left: 16, right: 84, bottom: 36, gap: 8 },
   hud: {
     flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(28,28,30,.92)',
     borderRadius: 16, paddingVertical: 10, paddingLeft: 14, paddingRight: 6,
     borderWidth: 1, borderColor: 'rgba(255,255,255,.12)',
   },
-  hudTitle:   { color: 'white', fontSize: 16, fontWeight: '700' },
-  hudSub:     { color: '#cbd5e0', fontSize: 12, marginTop: 2 },
-  hudClose:   { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  hudTitle:     { color: 'white', fontSize: 16, fontWeight: '700' },
+  hudSub:       { color: '#cbd5e0', fontSize: 12, marginTop: 2 },
+  hudClose:     { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   hudCloseText: { color: '#cbd5e0', fontSize: 18 },
-  rightBtns:  { position: 'absolute', right: 16, bottom: 120, alignItems: 'center', gap: 12 },
-  btn:        { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
-                shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
-                shadowOpacity: .3, shadowRadius: 5, elevation: 8 },
-  btnWhite:   { backgroundColor: 'white' },
-  btnLocating:{ backgroundColor: '#EBF4FF', borderWidth: 2, borderColor: '#4A90E2' },
-  btnDark:    { backgroundColor: 'rgba(28,28,30,.88)', borderWidth: 1, borderColor: 'rgba(255,255,255,.12)' },
-  btnIcon:    { fontSize: 22 },
-  loadingDot: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(28,28,30,.88)',
-                alignItems: 'center', justifyContent: 'center' },
+  rightBtns:    { position: 'absolute', right: 16, bottom: 150, alignItems: 'center', gap: 12 },
+  btn:          { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
+                  shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
+                  shadowOpacity: .3, shadowRadius: 5, elevation: 8 },
+  btnWhite:     { backgroundColor: 'white' },
+  btnLocating:  { backgroundColor: '#EBF4FF', borderWidth: 2, borderColor: '#4A90E2' },
+  btnDark:      { backgroundColor: 'rgba(28,28,30,.88)', borderWidth: 1, borderColor: 'rgba(255,255,255,.12)' },
+  btnIcon:      { fontSize: 22 },
+  loadingDot:   { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(28,28,30,.88)',
+                  alignItems: 'center', justifyContent: 'center' },
 });
 
 // ── Apple Maps Navigation Styles ──────────────────────────
 const nav = StyleSheet.create({
-  // 頂部 Banner
   topBanner: {
     position: 'absolute', top: 0, left: 0, right: 0,
     backgroundColor: '#1C1C1E',
@@ -1303,7 +1234,6 @@ const nav = StyleSheet.create({
   nextLabel:  { color: '#636366', fontSize: 10 },
   fullInstr:  { color: '#8E8E93', fontSize: 12, paddingHorizontal: 16, paddingTop: 4 },
 
-  // 底部 ETA 條
   bottomBar: {
     position: 'absolute', bottom: 0, left: 0, right: 0,
     backgroundColor: '#1C1C1E',
