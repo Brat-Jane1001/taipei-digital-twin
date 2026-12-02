@@ -25,7 +25,7 @@ export default function LoginScreen({ navigation, onLoginSuccess }: Props) {
     if (typeof onLoginSuccess === 'function') {
       onLoginSuccess(displayName);
     }
-    // 登入後取代目前畫面進入主探索頁（避免按返回鍵又回到登入頁）
+    // 登入後取代目前畫面直接進入地圖頁（避免按返回鍵又回到登入頁）
     navigation.replace('MainExplore');
   };
 
@@ -98,7 +98,7 @@ export default function LoginScreen({ navigation, onLoginSuccess }: Props) {
 
       {/* 底部版權宣告 */}
       <View style={styles.footer}>
-        <Text style={styles.copyright}>COPYWRIGHT@TPDGT</Text>
+        <Text style={styles.copyright}>COPYRIGHT@TPDGT</Text>
       </View>
     </SafeAreaView>
   );

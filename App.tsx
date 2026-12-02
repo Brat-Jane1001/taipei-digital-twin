@@ -1,7 +1,7 @@
 /**
  * App.tsx - 路由設定
- * 畫面：登入、主探索、首頁、地圖、活動、行程、天氣、公車鍵盤
- * 深層連結：taipeidt://trip/CODE 會直接打開分享的行程
+ * 畫面：登入、主探索、首頁、地圖、活動、行程、天氣、公車鍵盤、組隊
+ * 深層連結：taipeidt://trip/CODE 會直接開啟分享的行程
  */
 
 import React from 'react';
@@ -10,7 +10,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
 import LoginScreen from './src/screens/LoginScreen';
 import MainExploreScreen from './src/screens/MainExploreScreen';
-import HomeScreen from './src/screens/HomeScreen';
+
 import MapScreen from './src/screens/MapScreen';
 import EventsScreen from './src/screens/EventsScreen';
 import TripsScreen from './src/screens/TripsScreen';
@@ -18,11 +18,13 @@ import TripEditorScreen from './src/screens/TripEditorScreen';
 import TripViewerScreen from './src/screens/TripViewerScreen';
 import WeatherScreen from './src/screens/WeatherScreen';
 import BusKeypadScreen from './src/screens/BusKeypadScreen';
+import MeetupsScreen from './src/screens/MeetupsScreen';
+import CreateMeetupScreen from './src/screens/CreateMeetupScreen';
 
 export type RootStackParamList = {
   Login: undefined;
   MainExplore: undefined;
-  Home: undefined;
+
   Map: undefined;
   Events: undefined;
   Trips: undefined;
@@ -30,6 +32,8 @@ export type RootStackParamList = {
   TripViewer: { code: string };
   Weather: undefined;
   BusKeypad: undefined;
+  Meetups: undefined;
+  CreateMeetup: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -52,7 +56,7 @@ export default function App(): React.JSX.Element {
       >
         <Stack.Screen name="Login" component={LoginScreen} />
         <Stack.Screen name="MainExplore" component={MainExploreScreen} />
-        <Stack.Screen name="Home" component={HomeScreen} />
+
         <Stack.Screen name="Map" component={MapScreen} />
         <Stack.Screen name="Events" component={EventsScreen} />
         <Stack.Screen name="Trips" component={TripsScreen} />
@@ -60,6 +64,8 @@ export default function App(): React.JSX.Element {
         <Stack.Screen name="TripViewer" component={TripViewerScreen} />
         <Stack.Screen name="Weather" component={WeatherScreen} />
         <Stack.Screen name="BusKeypad" component={BusKeypadScreen} />
+        <Stack.Screen name="Meetups" component={MeetupsScreen} />
+        <Stack.Screen name="CreateMeetup" component={CreateMeetupScreen} />
       </Stack.Navigator>
     </NavigationContainer>
   );

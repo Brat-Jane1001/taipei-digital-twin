@@ -35,10 +35,14 @@ import { WebView } from 'react-native-webview';
 import * as Location from 'expo-location';
 import * as Speech from 'expo-speech';
 
+import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
+
 import SwipeCards from '../components/SwipeCards';
 import HistoricalEventCard from '../components/HistoricalEventCard';
 import VoiceGuide from '../components/VoiceGuide';
 import GeofenceAlert from '../components/GeofenceAlert';
+import SettingsModal from '../components/SettingsModal';
 
 import EventService from '../services/EventService';
 import BusService from '../services/BusService';
@@ -274,6 +278,10 @@ export default function MapScreen({ navigation, route }) {
 
   const { events, setEvents } = useAppStore();
 
+  // 語音包
+
+  const [settingsVisible, setSettingsVisible] = useState(false);
+
   // ── 初始化 ───────────────────────────────────────────
   useEffect(() => {
     loadEvents();
@@ -281,16 +289,35 @@ export default function MapScreen({ navigation, route }) {
   }, []);
 
   // ── 地圖就緒後初始化圖層 ─────────────────────────────
+  // 1. 活動資料回來時，只更新活動標記（不要去動公車跟站牌）
+  useEffect(() => {
+    if (!mapReady || !events?.length) return;
+    sendToMap('addEventMarkers', { events });
+  }, [mapReady, events]);
+
+  // 2. 地圖載入完成後：先抓公車 → 隔 2 秒抓站牌 → 之後每 15 秒更新一次公車
   useEffect(() => {
     if (!mapReady) return;
-    const t = setTimeout(() => {
-      sendToMap('addMrtStations', { stations: MRT_STATIONS });
-      sendToMap('addEventMarkers', { events });
+    let busInterval = null;
+
+    const t1 = setTimeout(() => {
       fetchBuses();
-      fetchBusStops();
+      busInterval = setInterval(() => {
+        fetchBuses();
+      }, 15000);
     }, 800);
-    return () => clearTimeout(t);
-  }, [mapReady, events]);
+
+    // 錯開 2.5 秒再抓站牌，避免跟第一波公車撞車被 TDX 擋掉
+    const t2 = setTimeout(() => {
+      fetchBusStops();
+    }, 2500);
+
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      if (busInterval) clearInterval(busInterval);
+    };
+  }, [mapReady]);
 
   // 從組隊列表按「View on map」進來：飛到該組隊的位置
   useEffect(() => {
@@ -466,54 +493,73 @@ export default function MapScreen({ navigation, route }) {
         }));
 
       console.log('✅ 公車數量:', buses.length);
-      sendToMap('setBuses', { buses });
+      if (buses.length > 0) {
+        sendToMap('setBuses', { buses });
+      }
     } catch (e) {
       console.error('Bus fetch error:', e.message);
     } finally {
       setBusLoading(false);
     }
   };
-
-  // ── 公車站牌（Nearby API）───────────────────────────
+  
+  // ── 公車站牌（TDX V2 空間範圍查詢）───────────────────
   const fetchBusStops = async () => {
     try {
-      const token  = await getTdxToken();
+      const token = await getTdxToken();
       const points = [
-        { lat: 25.0424, lng: 121.5065 },
-        { lat: 25.0478, lng: 121.5170 },
-        { lat: 25.0418, lng: 121.5449 },
-        { lat: 25.0330, lng: 121.5654 },
+        { lat: 25.0424, lng: 121.5065 }, // 西門
+        { lat: 25.0478, lng: 121.5170 }, // 台北車站
+        { lat: 25.0418, lng: 121.5449 }, // 忠孝復興
+        { lat: 25.0330, lng: 121.5654 }, // 台北101
       ];
       const allStops = [];
-      const seenIds  = new Set();
+      const seenIds = new Set();
 
-      await Promise.allSettled(points.map(async p => {
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i];
         try {
-          const r  = await fetch(
-            `https://tdx.transportdata.tw/api/basic/V3/Map/Bus/Network/Stop/City/Taipei/Nearby/${p.lng}/${p.lat}/1000?$format=JSON`,
-            { headers: { Authorization: `Bearer ${token}` } }
-          );
-          const gj = await r.json();
-          (gj?.features ?? []).forEach(f => {
-            const props  = f.properties || {};
-            const coords = f.geometry?.coordinates;
-            if (!coords || seenIds.has(props.StopUID)) return;
-            seenIds.add(props.StopUID);
+          const url =
+            `https://tdx.transportdata.tw/api/basic/v2/Bus/Stop/City/Taipei` +
+            `?$top=60&$spatialFilter=nearby(${p.lat},${p.lng},800)&$format=JSON`;
+          const r = await fetch(url, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (!r.ok) {
+            console.warn(`⚠️ 站牌 API 失敗 (${r.status})`);
+            continue;
+          }
+          const list = await r.json();
+          (Array.isArray(list) ? list : []).forEach(st => {
+            const lon = st?.StopPosition?.PositionLon;
+            const lat = st?.StopPosition?.PositionLat;
+            const uid = st?.StopUID || `${lon}_${lat}`;
+            if (!lon || !lat || seenIds.has(uid)) return;
+            seenIds.add(uid);
             allStops.push({
-              id:        props.StopUID || `${coords[0]}_${coords[1]}`,
-              name:      props.StopName?.Zh_tw || '',
-              nameEn:    props.StopName?.En    || '',
-              routeName: props.RouteName?.Zh_tw || '',
-              lng: coords[0],
-              lat: coords[1],
+              id:        uid,
+              name:      st.StopName?.Zh_tw || '',
+              nameEn:    st.StopName?.En    || '',
+              routeName: '',
+              lng:       lon,
+              lat:       lat,
             });
           });
-        } catch (_) {}
-      }));
+        } catch (e) {
+          console.warn('⚠️ 站牌抓取例外:', e.message);
+        }
+        if (i < points.length - 1) {
+          await new Promise(res => setTimeout(res, 1200));
+        }
+      }
 
       console.log('✅ 公車站牌:', allStops.length);
-      sendToMap('addBusStops', { stops: allStops });
-    } catch (e) { console.error('Bus stops:', e); }
+      if (allStops.length > 0) {
+        sendToMap('addBusStops', { stops: allStops });
+      }
+    } catch (e) {
+      console.error('Bus stops:', e);
+    }
   };
 
   // ── 地理圍欄 ─────────────────────────────────────────
@@ -552,6 +598,11 @@ export default function MapScreen({ navigation, route }) {
       setTimeout(() => setIsLocating(false), 2000);
     }
   };
+
+  const handleDemoLocate = () => {
+  sendToMap('flyTo', { lng: 121.5065, lat: 25.0424, zoom: 15.5 });
+};
+
 
   // ── 開始導航 ─────────────────────────────────────────
   const startNavigation = async (event) => {
@@ -757,13 +808,14 @@ mapboxgl.accessToken = '${MAPBOX_TOKEN}';
 
 const map = new mapboxgl.Map({
   container:'map',
-  style:'mapbox://styles/mapbox/dark-v11',
+  style:'mapbox://styles/mapbox/streets-v12', // ← 原本是 dark-v11，改成這行
   center:[121.5065,25.0424], zoom:14, pitch:45, bearing:0,
   minZoom:11, maxZoom:19,
 });
 
 map.on('error', function(e) {
   const errMsg = (e && e.error && e.error.message) ? e.error.message : JSON.stringify(e);
+  if (errMsg && errMsg.includes('glyphs > 65535')) return; // ← 加上這行，略過生僻字/Emoji警告
   sendRN('mapError', { message: errMsg });
 });
 
@@ -873,11 +925,17 @@ map.on('load',()=>{
   map.addLayer({
     id:'bldg',source:'composite','source-layer':'building',
     filter:['==','extrude','true'],type:'fill-extrusion',minzoom:14,
-    paint:{
-      'fill-extrusion-color':'#64748b',
-      'fill-extrusion-height':['get','height'],
-      'fill-extrusion-base':['get','min_height'],
-      'fill-extrusion-opacity':0.7,
+    paint: {
+      // 改成與 streets-v12 相符的柔和淺米灰色（高樓層會略亮一點，更有立體感）
+      'fill-extrusion-color': [
+        'interpolate', ['linear'], ['get', 'height'],
+        0, '#e6e2d8',
+        50, '#edeae2',
+        150, '#f5f3ee'
+      ],
+      'fill-extrusion-height': ['get', 'height'],
+      'fill-extrusion-base': ['get', 'min_height'],
+      'fill-extrusion-opacity': 0.35,
     },
   });
 
@@ -965,26 +1023,6 @@ window.handleMsg=function({action,data}){
       break;
 
     case 'addMrtStations':
-      data.stations.forEach(st=>{
-        if(mrtMks[st.id]) return;
-        const w=document.createElement('div'); w.className='mrt-wrap';
-        const nm=document.createElement('div'); nm.className='mrt-name'; nm.textContent=st.nameZh;
-        const dot=document.createElement('div'); dot.className='mrt-dot'; dot.style.background=st.color;
-        dot.addEventListener('click',()=>{
-          sendRN('mrtClicked',{name:st.name});
-          new mapboxgl.Popup({offset:12,closeButton:false})
-            .setLngLat([st.lng,st.lat])
-            .setHTML(\`<div style="font:12px sans-serif;padding:5px 8px">
-              🚇 <b>\${st.nameZh}</b> \${st.name}<br>
-              <span style="color:\${st.color};font-weight:600">\${
-                st.line==='BL'?'板南線':st.line==='R'?'淡水信義線':
-                st.line==='G'?'松山新店線':'中和新蘆線'}</span>
-            </div>\`).addTo(map);
-        });
-        w.appendChild(nm); w.appendChild(dot);
-        mrtMks[st.id]=new mapboxgl.Marker({element:w,anchor:'center'})
-          .setLngLat([st.lng,st.lat]).addTo(map);
-      });
       break;
 
     case 'addEventMarkers':
@@ -1062,78 +1100,146 @@ window.handleMsg=function({action,data}){
       {/* 語音提示（非導航時）*/}
       {!isNavigating && <VoiceGuide message={voiceMessage} />}
 
-      {/* 追蹤中的公車路線 / 顯示中的行程 */}
+      {/* 追蹤中的公車路線 / 顯示中的行程（深色毛玻璃卡片） */}
       {!isNavigating && (trackRoute || tripOnMap) && (
         <View style={s.hudStack} pointerEvents="box-none">
           {trackRoute && (
-            <View style={s.hud}>
-              <View style={{ flex: 1 }}>
-                <Text style={s.hudTitle}>🚌 {trackRoute.name}</Text>
-                <Text style={s.hudSub} numberOfLines={2}>
-                  {trackInfo.at === null
-                    ? (trackInfo.note || 'Finding buses…')
-                    : trackInfo.count === 0
-                      ? 'No buses on this route right now'
-                      : `${trackInfo.count} bus${trackInfo.count === 1 ? '' : 'es'} running · updated ${trackInfo.at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`}
-                  {trackInfo.at !== null && trackInfo.note ? `\n${trackInfo.note}` : ''}
-                </Text>
-              </View>
-              <TouchableOpacity style={s.hudClose} onPress={stopTracking} accessibilityLabel="Stop tracking this route">
-                <Text style={s.hudCloseText}>✕</Text>
-              </TouchableOpacity>
+            <View style={s.hudWrapper}>
+              <BlurView intensity={65} tint="dark" style={s.hud}>
+                <View style={s.hudIconBadge}>
+                  <Ionicons name="bus" size={18} color="#60A5FA" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.hudTitle}>{trackRoute.name}</Text>
+                  <Text style={s.hudSub} numberOfLines={2}>
+                    {trackInfo.at === null
+                      ? (trackInfo.note || 'Finding buses…')
+                      : trackInfo.count === 0
+                        ? 'No buses on this route right now'
+                        : `${trackInfo.count} bus${trackInfo.count === 1 ? '' : 'es'} running · updated ${trackInfo.at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`}
+                    {trackInfo.at !== null && trackInfo.note ? `\n${trackInfo.note}` : ''}
+                  </Text>
+                </View>
+                <TouchableOpacity style={s.hudClose} onPress={stopTracking} accessibilityLabel="Stop tracking this route">
+                  <Ionicons name="close" size={20} color="#CBD5E1" />
+                </TouchableOpacity>
+              </BlurView>
             </View>
           )}
+
           {tripOnMap && (
-            <View style={s.hud}>
-              <View style={{ flex: 1 }}>
-                <Text style={s.hudTitle} numberOfLines={1}>🗺 {tripOnMap.title}</Text>
-                <Text style={s.hudSub}>{tripOnMap.stops.length} stop{tripOnMap.stops.length === 1 ? '' : 's'} · straight lines between stops</Text>
-              </View>
-              <TouchableOpacity style={s.hudClose} onPress={closeTripOnMap} accessibilityLabel="Hide trip">
-                <Text style={s.hudCloseText}>✕</Text>
-              </TouchableOpacity>
+            <View style={s.hudWrapper}>
+              <BlurView intensity={65} tint="dark" style={s.hud}>
+                <View style={s.hudIconBadge}>
+                  <Ionicons name="map" size={18} color="#34D399" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.hudTitle} numberOfLines={1}>{tripOnMap.title}</Text>
+                  <Text style={s.hudSub}>
+                    {tripOnMap.stops.length} stop{tripOnMap.stops.length === 1 ? '' : 's'} · straight lines between stops
+                  </Text>
+                </View>
+                <TouchableOpacity style={s.hudClose} onPress={closeTripOnMap} accessibilityLabel="Hide trip">
+                  <Ionicons name="close" size={20} color="#CBD5E1" />
+                </TouchableOpacity>
+              </BlurView>
             </View>
           )}
         </View>
       )}
 
-      {/* 右側按鈕群組 */}
+      {/* 右側深色毛玻璃浮動按鈕群組 */}
       {!isNavigating && (
         <View style={s.rightBtns}>
           {busLoading && (
-            <View style={s.loadingDot}>
-              <ActivityIndicator size="small" color="#4A90E2" />
+            <View style={s.loadingDotWrapper}>
+              <BlurView intensity={60} tint="dark" style={s.loadingDot}>
+                <ActivityIndicator size="small" color="#60A5FA" />
+              </BlurView>
             </View>
           )}
+
+          {/* 展示用：一鍵飛回西門町 */}
           <TouchableOpacity
-            style={[s.btn, s.btnWhite, isLocating && s.btnLocating]}
+            style={s.glassBtnWrapper}
+            onPress={handleDemoLocate}
+            activeOpacity={0.75}
+          >
+            <BlurView intensity={70} tint="dark" style={s.glassBtn}>
+              <Ionicons name="location" size={22} color="#FBBF24" />
+            </BlurView>
+          </TouchableOpacity>
+
+          
+
+          {/* 定位 */}
+          <TouchableOpacity
+            style={[s.glassBtnWrapper, isLocating && s.glassBtnActive]}
             onPress={handleLocate}
+            activeOpacity={0.75}
           >
-            <Text style={s.btnIcon}>🧍</Text>
+            <BlurView intensity={70} tint="dark" style={s.glassBtn}>
+              <Ionicons
+                name="navigate"
+                size={22}
+                color={isLocating ? '#60A5FA' : '#FFFFFF'}
+              />
+            </BlurView>
           </TouchableOpacity>
+
+          {/* 滑卡推薦 */}
           <TouchableOpacity
-            style={[s.btn, s.btnDark]}
+            style={s.glassBtnWrapper}
             onPress={() => setShowCards(true)}
+            activeOpacity={0.75}
           >
-            <Text style={s.btnIcon}>🎯</Text>
+            <BlurView intensity={70} tint="dark" style={s.glassBtn}>
+              <Ionicons name="compass" size={23} color="#FFFFFF" />
+            </BlurView>
           </TouchableOpacity>
+
+          {/* 即時公車 */}
           <TouchableOpacity
-            style={[s.btn, s.btnDark]}
+            style={s.glassBtnWrapper}
             onPress={() => navigation.navigate('BusKeypad')}
+            activeOpacity={0.75}
           >
-            <Text style={s.btnIcon}>🚌</Text>
+            <BlurView intensity={70} tint="dark" style={s.glassBtn}>
+              <Ionicons name="bus" size={22} color="#FFFFFF" />
+            </BlurView>
           </TouchableOpacity>
+
+          {/* 行程規劃 */}
           <TouchableOpacity
-            style={[s.btn, s.btnDark]}
+            style={s.glassBtnWrapper}
             onPress={() => navigation.navigate('Trips')}
+            activeOpacity={0.75}
           >
-            <Text style={s.btnIcon}>🧳</Text>
+            <BlurView intensity={70} tint="dark" style={s.glassBtn}>
+              <Ionicons name="briefcase" size={21} color="#FFFFFF" />
+            </BlurView>
           </TouchableOpacity>
+
+          {/* 旅客組隊 */}
           <TouchableOpacity
-            style={[s.btn, s.btnDark]}
-            onPress={() => navigation.navigate('Home')}
+            style={s.glassBtnWrapper}
+            onPress={() => navigation.navigate('Meetups')}
+            activeOpacity={0.75}
           >
-            <Text style={s.btnIcon}>🏠</Text>
+            <BlurView intensity={70} tint="dark" style={s.glassBtn}>
+              <Ionicons name="people" size={22} color="#FFFFFF" />
+            </BlurView>
+          </TouchableOpacity>
+
+          {/* 設定（語音包下載＋登出） */}
+          <TouchableOpacity
+            style={s.glassBtnWrapper}
+            onPress={() => setSettingsVisible(true)}
+            activeOpacity={0.75}
+          >
+            <BlurView intensity={70} tint="dark" style={s.glassBtn}>
+              <Ionicons name="settings-outline" size={22} color="#FFFFFF" />
+            </BlurView>
           </TouchableOpacity>
         </View>
       )}
@@ -1180,42 +1286,110 @@ window.handleMsg=function({action,data}){
           }}
         />
       </Modal>
+
+      {/* 👇 直接貼在這裡（</Modal> 跟 </View> 中間） */}
+      {/* 設定視窗（語音包＋登出） */}
+      <SettingsModal
+        visible={settingsVisible}
+        onClose={() => setSettingsVisible(false)}
+        navigation={navigation}
+      />
     </View>
   );
 }
 
-// ── Styles ────────────────────────────────────────────────
+// ── Styles (Dark Glassmorphism) ───────────────────────────
 const s = StyleSheet.create({
-  container:  { flex: 1, width, height, backgroundColor: '#0f172a' },
-  webView:    { flex: 1, width, height, backgroundColor: '#0f172a' },
-  hudStack:   { position: 'absolute', left: 16, right: 84, bottom: 36, gap: 8 },
-  hud: {
-    flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(28,28,30,.92)',
-    borderRadius: 16, paddingVertical: 10, paddingLeft: 14, paddingRight: 6,
-    borderWidth: 1, borderColor: 'rgba(255,255,255,.12)',
+  container: { flex: 1, width, height, backgroundColor: '#0f172a' },
+  webView:   { flex: 1, width, height, backgroundColor: '#0f172a' },
+
+  hudStack: { position: 'absolute', left: 16, right: 82, bottom: 36, gap: 10 },
+  hudWrapper: {
+    borderRadius: 18,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    elevation: 10,
   },
-  hudTitle:     { color: 'white', fontSize: 16, fontWeight: '700' },
-  hudSub:       { color: '#cbd5e0', fontSize: 12, marginTop: 2 },
-  hudClose:     { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  hudCloseText: { color: '#cbd5e0', fontSize: 18 },
-  rightBtns:    { position: 'absolute', right: 16, bottom: 150, alignItems: 'center', gap: 12 },
-  btn:          { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
-                  shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
-                  shadowOpacity: .3, shadowRadius: 5, elevation: 8 },
-  btnWhite:     { backgroundColor: 'white' },
-  btnLocating:  { backgroundColor: '#EBF4FF', borderWidth: 2, borderColor: '#4A90E2' },
-  btnDark:      { backgroundColor: 'rgba(28,28,30,.88)', borderWidth: 1, borderColor: 'rgba(255,255,255,.12)' },
-  btnIcon:      { fontSize: 22 },
-  loadingDot:   { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(28,28,30,.88)',
-                  alignItems: 'center', justifyContent: 'center' },
+  hud: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    paddingVertical: 10,
+    paddingLeft: 12,
+    paddingRight: 6,
+    gap: 10,
+  },
+  hudIconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hudTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  hudSub:   { color: '#CBD5E1', fontSize: 12, marginTop: 2 },
+  hudClose: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
+
+  rightBtns: {
+    position: 'absolute',
+    right: 16,
+    bottom: 90,
+    alignItems: 'center',
+    gap: 12,
+  },
+  glassBtnWrapper: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  glassBtnActive: {
+    borderColor: '#60A5FA',
+    borderWidth: 1.5,
+  },
+  glassBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+  },
+  loadingDotWrapper: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+  },
+  loadingDot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+  },
 });
 
 // ── Apple Maps Navigation Styles ──────────────────────────
 const nav = StyleSheet.create({
   topBanner: {
     position: 'absolute', top: 0, left: 0, right: 0,
-    backgroundColor: '#1C1C1E',
+    backgroundColor: 'rgba(28, 28, 30, 0.94)',
     paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.12)',
     shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: .45, shadowRadius: 8, elevation: 15,
   },
@@ -1236,8 +1410,10 @@ const nav = StyleSheet.create({
 
   bottomBar: {
     position: 'absolute', bottom: 0, left: 0, right: 0,
-    backgroundColor: '#1C1C1E',
+    backgroundColor: 'rgba(28, 28, 30, 0.94)',
     borderTopLeftRadius: 18, borderTopRightRadius: 18,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.12)',
     paddingBottom: Platform.OS === 'ios' ? 30 : 20,
     shadowColor: '#000', shadowOffset: { width: 0, height: -4 },
     shadowOpacity: .4, shadowRadius: 10, elevation: 15,
