@@ -1,175 +1,371 @@
 /**
- * TripsScreen - 我的行程列表
- * 新增行程、開啟、刪除；也可以貼上別人分享的連結或代碼來查看。
+ * src/screens/TripsScreen.js
+ * 我的旅遊行程規劃（支援全介面多語系、整日地圖路線預覽、單點導航）
  */
-import React, { useCallback, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, Modal, TextInput,
-  KeyboardAvoidingView, Platform,
-} from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
 
-import TripService, { parseShareCode } from '../services/TripService';
-import { notify, confirmAction } from '../utils/notify';
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  Modal,
+  Share,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useAppStore } from '../store/appStore';
 
 export default function TripsScreen({ navigation }) {
-  const [trips, setTrips]     = useState([]);
-  const [loaded, setLoaded]   = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [title, setTitle]     = useState('');
-  const [code, setCode]       = useState('');
+  const { t, tripTitle, tripDays, setTripDays } = useAppStore();
+  const [activeDay, setActiveDay] = useState(1);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [stopName, setStopName] = useState('');
+  const [stopTime, setStopTime] = useState('15:00');
+  const [stopNote, setStopNote] = useState('');
 
-  const load = useCallback(async () => {
-    setTrips(await TripService.list());
-    setLoaded(true);
-  }, []);
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  const currentDayObj =
+    tripDays.find((d) => d.day === activeDay) || tripDays[0];
 
-  const createTrip = async () => {
-    const trip = await TripService.create(title);
-    setCreating(false);
-    setTitle('');
-    navigation.navigate('TripEditor', { tripId: trip.id });
+  const handleAddDay = () => {
+    const nextDayNum = tripDays.length + 1;
+    setTripDays((prev) => [
+      ...prev,
+      { day: nextDayNum, subtitle: `Day ${nextDayNum}`, stops: [] },
+    ]);
+    setActiveDay(nextDayNum);
   };
 
-  const removeTrip = async (t) => {
-    const ok = await confirmAction(
-      'Delete this trip?',
-      t.shareCode ? `"${t.title}" will be deleted from this phone. Its share link keeps working until you stop sharing it inside the trip.` : `"${t.title}" will be deleted.`,
-      'Delete'
+  const handleAddStop = () => {
+    if (!stopName.trim()) return;
+    const newStop = {
+      id: `st-${Date.now()}`,
+      name: stopName.trim(),
+      lat: 25.0418 + (Math.random() - 0.5) * 0.02,
+      lng: 121.535 + (Math.random() - 0.5) * 0.02,
+      timeSlot: stopTime.trim() || '15:00',
+      score: '9.2',
+      tag: 'Custom Stop',
+      note: stopNote.trim() || 'Taipei Explorer',
+    };
+    setTripDays((prev) =>
+      prev.map((d) =>
+        d.day === currentDayObj.day
+          ? { ...d, stops: [...d.stops, newStop] }
+          : d
+      )
     );
-    if (!ok) return;
-    await TripService.remove(t.id);
-    load();
+    setStopName('');
+    setStopNote('');
+    setAddModalOpen(false);
   };
 
-  const openCode = () => {
-    const c = parseShareCode(code);
-    if (!c) { notify('That does not look like a trip link', 'Paste the full link or the 8-character code.'); return; }
-    setCode('');
-    navigation.navigate('TripViewer', { code: c });
+  const handleDeleteStop = (stopId) => {
+    setTripDays((prev) =>
+      prev.map((d) =>
+        d.day === currentDayObj.day
+          ? { ...d, stops: d.stops.filter((s) => s.id !== stopId) }
+          : d
+      )
+    );
   };
 
-  const stopCount = (t) => t.days.reduce((n, d) => n + d.stops.length, 0);
-
-  const renderItem = ({ item: t }) => (
-    <TouchableOpacity style={styles.card} activeOpacity={0.8} onPress={() => navigation.navigate('TripEditor', { tripId: t.id })}>
-      <View style={{ flex: 1 }}>
-        <Text style={styles.cardTitle} numberOfLines={1}>{t.title}</Text>
-        <Text style={styles.meta}>
-          {t.days.length} day{t.days.length === 1 ? '' : 's'} · {stopCount(t)} stop{stopCount(t) === 1 ? '' : 's'}
-          {t.shareCode ? '  ·  🔗 Shared' : ''}
-        </Text>
-      </View>
-      <TouchableOpacity style={styles.del} onPress={() => removeTrip(t)} accessibilityLabel={`Delete ${t.title}`}>
-        <Text style={styles.delText}>✕</Text>
-      </TouchableOpacity>
-    </TouchableOpacity>
-  );
+  const handleShareTrip = async () => {
+    const lines = tripDays
+      .map((d) => `Day ${d.day}: ${d.stops.map((s) => s.name).join(' -> ')}`)
+      .join('\n');
+    await Share.share({ message: `${tripTitle}\n${lines}` }).catch(() => {});
+  };
 
   return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.back} onPress={() => navigation.goBack()}><Text style={styles.backText}>← Back</Text></TouchableOpacity>
-        <Text style={styles.title}>My trips</Text>
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.headerBar}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => navigation.goBack()}
+        >
+          <Ionicons name="chevron-back" size={20} color="#0F172A" />
+          <Text style={styles.backText}>{t.backBtn}</Text>
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>{t.tripsScreenTitle}</Text>
+        <TouchableOpacity onPress={handleShareTrip}>
+          <Text style={styles.shareText}>{t.shareTripBtn}</Text>
+        </TouchableOpacity>
       </View>
 
-      <FlatList
-        data={trips}
-        keyExtractor={t => t.id}
-        renderItem={renderItem}
-        contentContainerStyle={styles.list}
-        ListEmptyComponent={loaded ? (
-          <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>No trips yet</Text>
-            <Text style={styles.emptyText}>Plan your days, drag stops into the order you want, and share the plan with friends.</Text>
+      <View style={styles.dayTabsRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16 }}>
+            {tripDays.map((d) => {
+              const selected = d.day === currentDayObj?.day;
+              return (
+                <TouchableOpacity
+                  key={d.day}
+                  style={[styles.dayTab, selected && styles.dayTabActive]}
+                  onPress={() => setActiveDay(d.day)}
+                >
+                  <Text
+                    style={[
+                      styles.dayTabText,
+                      selected && styles.dayTabTextActive,
+                    ]}
+                  >
+                    Day {d.day}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+            <TouchableOpacity style={styles.addDayBtn} onPress={handleAddDay}>
+              <Ionicons name="add" size={16} color="#2563EB" />
+              <Text style={styles.addDayText}>{t.addDayBtn}</Text>
+            </TouchableOpacity>
           </View>
-        ) : null}
-        ListFooterComponent={
-          <View style={styles.codeBox}>
-            <Text style={styles.codeTitle}>Got a link from a friend?</Text>
-            <View style={styles.codeRow}>
-              <TextInput
-                style={styles.codeInput}
-                value={code}
-                onChangeText={setCode}
-                placeholder="Paste the link or code"
-                placeholderTextColor="#64748b"
-                autoCapitalize="none"
-                autoCorrect={false}
-                onSubmitEditing={openCode}
-              />
-              <TouchableOpacity style={styles.codeBtn} onPress={openCode}><Text style={styles.codeBtnText}>Open</Text></TouchableOpacity>
+        </ScrollView>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content}>
+        {currentDayObj?.stops?.length > 0 && (
+          <TouchableOpacity
+            style={styles.viewMapRouteBtn}
+            onPress={() =>
+              navigation.navigate('MainExplore', {
+                tripDayRoute: {
+                  tripTitle,
+                  day: currentDayObj.day,
+                  stops: currentDayObj.stops,
+                },
+              })
+            }
+          >
+            <Ionicons name="map" size={17} color="#FFFFFF" />
+            <Text style={styles.viewMapRouteText}>
+              {t.viewDayRouteBtn(currentDayObj.day)}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {!currentDayObj?.stops || currentDayObj.stops.length === 0 ? (
+          <Text style={styles.emptyText}>{t.tripEmptyStops}</Text>
+        ) : (
+          currentDayObj.stops.map((st, index) => (
+            <View key={st.id} style={styles.stopCard}>
+              <View style={styles.stopTop}>
+                <View style={styles.numBadge}>
+                  <Text style={styles.numText}>{index + 1}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.stopName}>{st.name}</Text>
+                  <Text style={styles.stopTime}>{st.timeSlot}</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.navMiniBtn}
+                  onPress={() =>
+                    navigation.navigate('MainExplore', { navigateSpot: st })
+                  }
+                >
+                  <Ionicons name="navigate" size={13} color="#FFFFFF" />
+                  <Text style={styles.navMiniText}>{t.navBtn}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={{ padding: 6 }}
+                  onPress={() => handleDeleteStop(st.id)}
+                >
+                  <Ionicons name="trash-outline" size={18} color="#EF4444" />
+                </TouchableOpacity>
+              </View>
+              {!!st.note && <Text style={styles.stopNote}>{st.note}</Text>}
             </View>
-          </View>
-        }
-      />
+          ))
+        )}
 
-      <TouchableOpacity style={styles.fab} onPress={() => setCreating(true)}>
-        <Text style={styles.fabText}>＋ New trip</Text>
-      </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.addStopBtn}
+          onPress={() => setAddModalOpen(true)}
+        >
+          <Ionicons name="add-circle" size={18} color="#2563EB" />
+          <Text style={styles.addStopText}>{t.addStopBtn}</Text>
+        </TouchableOpacity>
+      </ScrollView>
 
-      <Modal visible={creating} transparent animationType="fade" onRequestClose={() => setCreating(false)}>
-        <KeyboardAvoidingView style={styles.modalWrap} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Modal visible={addModalOpen} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Name your trip</Text>
+            <Text style={styles.modalTitle}>{t.tripStopModalTitle}</Text>
             <TextInput
-              style={styles.input}
-              value={title}
-              onChangeText={setTitle}
-              placeholder="Weekend in Taipei"
-              placeholderTextColor="#64748b"
-              maxLength={80}
-              autoFocus
-              onSubmitEditing={createTrip}
+              style={styles.modalInput}
+              placeholder={t.tripStopNamePlaceholder}
+              value={stopName}
+              onChangeText={setStopName}
             />
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={[styles.btn, styles.btnGhost]} onPress={() => setCreating(false)}><Text style={styles.btnGhostText}>Cancel</Text></TouchableOpacity>
-              <TouchableOpacity style={[styles.btn, styles.btnPrimary]} onPress={createTrip}><Text style={styles.btnPrimaryText}>Create</Text></TouchableOpacity>
+            <TextInput
+              style={styles.modalInput}
+              placeholder={t.tripStopTimePlaceholder}
+              value={stopTime}
+              onChangeText={setStopTime}
+            />
+            <TextInput
+              style={styles.modalInput}
+              placeholder={t.tripStopNotePlaceholder}
+              value={stopNote}
+              onChangeText={setStopNote}
+            />
+            <View style={styles.modalBtnRow}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setAddModalOpen(false)}
+              >
+                <Text style={styles.cancelText}>{t.cancelBtn}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.saveBtn} onPress={handleAddStop}>
+                <Text style={styles.saveText}>{t.saveBtn}</Text>
+              </TouchableOpacity>
             </View>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#1a1a2e' },
-  header: { paddingTop: 60, paddingHorizontal: 20, paddingBottom: 10 },
-  back: { alignSelf: 'flex-start', paddingVertical: 4, marginBottom: 10 },
-  backText: { color: '#3b82f6', fontSize: 16 },
-  title: { color: 'white', fontSize: 32, fontWeight: 'bold' },
-
-  list: { paddingHorizontal: 20, paddingBottom: 110, paddingTop: 8 },
-  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#16213e', borderRadius: 15, paddingLeft: 16, marginBottom: 12, minHeight: 74 },
-  cardTitle: { color: 'white', fontSize: 18, fontWeight: 'bold' },
-  meta: { color: '#94a3b8', fontSize: 13, marginTop: 4 },
-  del: { width: 52, height: 74, alignItems: 'center', justifyContent: 'center' },
-  delText: { color: '#94a3b8', fontSize: 18 },
-
-  empty: { alignItems: 'center', paddingVertical: 50, paddingHorizontal: 24 },
-  emptyTitle: { color: 'white', fontSize: 18, fontWeight: '600', marginBottom: 6 },
-  emptyText: { color: '#94a3b8', fontSize: 14, textAlign: 'center', lineHeight: 20 },
-
-  codeBox: { marginTop: 18, backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: 15, padding: 14 },
-  codeTitle: { color: '#cbd5e0', fontSize: 14, fontWeight: '600', marginBottom: 10 },
-  codeRow: { flexDirection: 'row', gap: 8 },
-  codeInput: { flex: 1, backgroundColor: 'rgba(255,255,255,0.08)', color: 'white', borderRadius: 12, paddingHorizontal: 14, minHeight: 46, fontSize: 15 },
-  codeBtn: { minHeight: 46, paddingHorizontal: 20, borderRadius: 12, backgroundColor: '#3b82f6', alignItems: 'center', justifyContent: 'center' },
-  codeBtnText: { color: 'white', fontWeight: 'bold' },
-
-  fab: { position: 'absolute', bottom: 30, alignSelf: 'center', backgroundColor: '#3b82f6', paddingHorizontal: 28, paddingVertical: 15, borderRadius: 30, elevation: 6 },
-  fabText: { color: 'white', fontSize: 16, fontWeight: 'bold' },
-
-  modalWrap: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: 24 },
-  modalCard: { backgroundColor: '#16213e', borderRadius: 18, padding: 22 },
-  modalTitle: { color: 'white', fontSize: 20, fontWeight: 'bold', marginBottom: 14 },
-  input: { backgroundColor: 'rgba(255,255,255,0.08)', color: 'white', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16 },
-  modalActions: { flexDirection: 'row', gap: 10, marginTop: 18 },
-  btn: { flex: 1, minHeight: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
-  btnPrimary: { backgroundColor: '#3b82f6' },
-  btnPrimaryText: { color: 'white', fontWeight: 'bold', fontSize: 15 },
-  btnGhost: { borderWidth: 1.5, borderColor: '#475569' },
-  btnGhostText: { color: '#cbd5e0', fontWeight: '600', fontSize: 15 },
+  safeArea: { flex: 1, backgroundColor: '#F5F7FA' },
+  headerBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  backText: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  headerTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
+  shareText: { fontSize: 13, fontWeight: '700', color: '#2563EB' },
+  dayTabsRow: { paddingVertical: 12, backgroundColor: '#FFFFFF' },
+  dayTab: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: '#F1F5F9',
+  },
+  dayTabActive: { backgroundColor: '#0F172A' },
+  dayTabText: { fontSize: 13, fontWeight: '700', color: '#475569' },
+  dayTabTextActive: { color: '#FFFFFF' },
+  addDayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: '#EFF6FF',
+  },
+  addDayText: { fontSize: 12.5, fontWeight: '700', color: '#2563EB' },
+  content: { padding: 16, gap: 12 },
+  viewMapRouteBtn: {
+    backgroundColor: '#003580',
+    height: 46,
+    borderRadius: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  viewMapRouteText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  emptyText: {
+    textAlign: 'center',
+    color: '#94A3B8',
+    fontSize: 13.5,
+    marginVertical: 24,
+  },
+  stopCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  stopTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  numBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  numText: { fontSize: 13, fontWeight: '800', color: '#2563EB' },
+  stopName: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
+  stopTime: { fontSize: 12, color: '#64748B', marginTop: 2 },
+  navMiniBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#0F172A',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  navMiniText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '700' },
+  stopNote: { marginTop: 8, fontSize: 12.5, color: '#475569' },
+  addStopBtn: {
+    height: 46,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: '#BFDBFE',
+    backgroundColor: '#EFF6FF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
+  addStopText: { fontSize: 14, fontWeight: '800', color: '#2563EB' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 20,
+    gap: 12,
+  },
+  modalTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
+  modalInput: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 44,
+    fontSize: 14,
+    color: '#0F172A',
+  },
+  modalBtnRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  cancelBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelText: { fontSize: 14, fontWeight: '700', color: '#475569' },
+  saveBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
 });

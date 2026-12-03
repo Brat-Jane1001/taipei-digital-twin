@@ -1,243 +1,476 @@
 /**
- * BusKeypadScreen - 公車路線鍵盤
- *
- * 鍵盤上的鍵全部由 API 的路線清單算出來：
- *   按「綠」再按「5」= 綠5；按 9、0、5 = 905。
- * 接在目前輸入後面不存在的數字會變灰，所以不會輸入出不存在的路線。
- * 選好路線後回到地圖，地圖會開始追蹤這條路線上所有在跑的公車。
+ * BusKeypadScreen.js - 純白現代公車路線查詢（參考 Bus+ / Citymapper 設計語彙）
  */
 
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  FlatList,
-  ScrollView,
   TouchableOpacity,
-  ActivityIndicator,
+  ScrollView,
+  Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 
-import BusService from '../services/BusService';
-import { analyze, backspace, CITY_LABEL } from '../utils/busKeypad';
+const POPULAR_ROUTES = [
+  { city: 'Taipei', name: '307', desc: '撫遠街 ⇄ 板橋' },
+  { city: 'Taipei', name: '紅30', desc: '故宮 ⇄ 捷運劍潭站' },
+  { city: 'Taipei', name: '藍28', desc: '東園 ⇄ 興隆站' },
+  { city: 'Taipei', name: '265', desc: '土城 ⇄ 行政院' },
+  { city: 'NewTaipei', name: '936', desc: '林口 ⇄ 捷運圓山站' },
+  { city: 'Taipei', name: '棕9', desc: '東湖 ⇄ 圓環' },
+];
 
-const DIGIT_ROWS = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9']];
-const ROW_HEIGHT = 64;
-const MAX_RESULTS = 60;
+// 台灣公車路線前綴與對應色彩標籤
+const PREFIX_KEYS = [
+  { label: '紅', bg: '#FEE2E2', text: '#DC2626' },
+  { label: '藍', bg: '#DBEAFE', text: '#2563EB' },
+  { label: '綠', bg: '#DCFCE7', text: '#16A34A' },
+  { label: '棕', bg: '#FEF3C7', text: '#B45309' },
+  { label: '橘', bg: '#FFEDD5', text: '#EA580C' },
+  { label: '小', bg: '#F1F5F9', text: '#475569' },
+  { label: '幹線', bg: '#EDE9FE', text: '#7C3AED' },
+];
 
-const Key = memo(function Key({ label, onPress, disabled, wide, accent }) {
-  return (
-    <TouchableOpacity
-      style={[styles.key, wide && styles.keyWide, accent && styles.keyAccent, disabled && styles.keyOff]}
-      onPress={() => onPress(label)}
-      disabled={disabled}
-      activeOpacity={0.6}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-    >
-      <Text style={[styles.keyText, disabled && styles.keyTextOff]}>{label}</Text>
-    </TouchableOpacity>
-  );
-});
-
-const Chip = memo(function Chip({ text, onPress }) {
-  return (
-    <TouchableOpacity style={styles.chip} onPress={() => onPress(text)} activeOpacity={0.6}>
-      <Text style={styles.chipText}>{text}</Text>
-    </TouchableOpacity>
-  );
-});
-
-const ResultRow = memo(function ResultRow({ item, onPick }) {
-  return (
-    <TouchableOpacity style={styles.row} onPress={() => onPick(item)} activeOpacity={0.7}>
-      <View style={styles.rowName}>
-        <Text style={styles.rowNameText} numberOfLines={1}>{item.n}</Text>
-        <Text style={styles.rowCity}>{CITY_LABEL[item.c] || item.c}</Text>
-      </View>
-      <Text style={styles.rowPath} numberOfLines={1}>
-        {item.f && item.t ? `${item.f} ⇄ ${item.t}` : ''}
-      </Text>
-    </TouchableOpacity>
-  );
-});
+const NUM_ROWS = [
+  ['1', '2', '3'],
+  ['4', '5', '6'],
+  ['7', '8', '9'],
+  ['重設', '0', '⌫'],
+];
 
 export default function BusKeypadScreen({ navigation }) {
-  const [routes, setRoutes]   = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError]     = useState('');
-  const [input, setInput]     = useState('');
+  const [city, setCity] = useState('Taipei'); // 'Taipei' | 'NewTaipei'
+  const [routeText, setRouteText] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const { routes: list } = await BusService.getRoutes();
-      setRoutes(list);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
+  const handleKeyPress = (key) => {
+    if (key === '重設') {
+      setRouteText('');
+      return;
     }
-  }, []);
+    if (key === '⌫') {
+      setRouteText((prev) => prev.slice(0, -1));
+      return;
+    }
+    if (routeText.length >= 10) return;
+    setRouteText((prev) => prev + key);
+  };
 
-  useEffect(() => { load(); }, [load]);
+  const handleSearch = (targetRoute = routeText, targetCity = city) => {
+    const clean = targetRoute.trim();
+    if (!clean) return;
+    navigation.navigate('MainExplore', {
+      busRoute: {
+        city: targetCity,
+        name: clean,
+      },
+    });
+  };
 
-  const { digits, chunks, matches } = useMemo(() => analyze(routes, input), [routes, input]);
-
-  const exact = useMemo(() => matches.filter(m => m.n === input), [matches, input]);
-  const canGo = exact.length === 1;
-
-  const onDigit = useCallback((d) => setInput(prev => prev + d), []);
-  const onChunk = useCallback((t) => setInput(prev => prev + t), []);
-  const onBack  = useCallback(() => setInput(prev => backspace(prev)), []);
-  const onClear = useCallback(() => setInput(''), []);
-
-  const openOnMap = useCallback((route) => {
-    const busRoute = { city: route.c, name: route.n, from: route.f, to: route.t, ts: Date.now() };
-    const hasMap = navigation.getState().routes.some(r => r.name === 'Map');
-    if (hasMap && typeof navigation.popTo === 'function') navigation.popTo('Map', { busRoute });
-    else navigation.navigate('Map', { busRoute });
-  }, [navigation]);
-
-  const results = useMemo(() => matches.slice(0, MAX_RESULTS), [matches]);
-
-  const renderItem = useCallback(({ item }) => <ResultRow item={item} onPick={openOnMap} />, [openOnMap]);
-  const keyExtractor = useCallback((item) => `${item.c}:${item.n}`, []);
-  const getItemLayout = useCallback((_, index) => ({ length: ROW_HEIGHT, offset: ROW_HEIGHT * index, index }), []);
+  const goBack = () => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.navigate('Home');
+    }
+  };
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.safeArea}>
+      {/* 頂部純白導覽列 */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-          <Text style={styles.backText}>← Back</Text>
+        <TouchableOpacity style={styles.backBtn} onPress={goBack}>
+          <Ionicons name="chevron-back" size={22} color="#0F172A" />
         </TouchableOpacity>
-        <Text style={styles.title}>Bus route</Text>
-        <View style={styles.display}>
-          <Text style={[styles.displayText, !input && styles.displayHint]} numberOfLines={1}>
-            {input || 'Tap a line color or a number'}
-          </Text>
-          {input.length > 0 && (
-            <Text style={styles.displayCount}>{matches.length} route{matches.length === 1 ? '' : 's'}</Text>
-          )}
+        <Text style={styles.headerTitle}>公車動態查詢</Text>
+        <View style={{ width: 40 }} />
+      </View>
+
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* 雙北切換 Segmented Control */}
+        <View style={styles.segmentWrap}>
+          <TouchableOpacity
+            style={[styles.segmentBtn, city === 'Taipei' && styles.segmentBtnActive]}
+            onPress={() => setCity('Taipei')}
+          >
+            <Text
+              style={[
+                styles.segmentText,
+                city === 'Taipei' && styles.segmentTextActive,
+              ]}
+            >
+              台北市公車
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.segmentBtn,
+              city === 'NewTaipei' && styles.segmentBtnActive,
+            ]}
+            onPress={() => setCity('NewTaipei')}
+          >
+            <Text
+              style={[
+                styles.segmentText,
+                city === 'NewTaipei' && styles.segmentTextActive,
+              ]}
+            >
+              新北市公車
+            </Text>
+          </TouchableOpacity>
         </View>
-      </View>
 
-      {/* 路線結果 */}
-      <View style={styles.list}>
-        {loading ? (
-          <View style={styles.center}><ActivityIndicator color="#3b82f6" /></View>
-        ) : error ? (
-          <View style={styles.center}>
-            <Text style={styles.emptyTitle}>Could not load bus routes</Text>
-            <Text style={styles.emptyText}>{error}</Text>
-            <TouchableOpacity style={styles.retry} onPress={load}><Text style={styles.retryText}>Try again</Text></TouchableOpacity>
+        {/* 路線顯示卡片（白底圓角輸入框） */}
+        <View style={styles.displayCard}>
+          <View style={styles.displayLabelRow}>
+            <View style={styles.cityTag}>
+              <Ionicons name="bus" size={13} color="#2563EB" />
+              <Text style={styles.cityTagText}>
+                {city === 'Taipei' ? '台北市' : '新北市'}
+              </Text>
+            </View>
+            {routeText.length > 0 && (
+              <TouchableOpacity onPress={() => setRouteText('')}>
+                <Text style={styles.clearLink}>清除重填</Text>
+              </TouchableOpacity>
+            )}
           </View>
-        ) : results.length === 0 ? (
-          <View style={styles.center}>
-            <Text style={styles.emptyTitle}>No route starts with "{input}"</Text>
-            <Text style={styles.emptyText}>Use the backspace key to go back one step.</Text>
-          </View>
-        ) : (
-          <FlatList
-            data={results}
-            renderItem={renderItem}
-            keyExtractor={keyExtractor}
-            getItemLayout={getItemLayout}
-            initialNumToRender={10}
-            maxToRenderPerBatch={10}
-            windowSize={5}
-            removeClippedSubviews
-            keyboardShouldPersistTaps="handled"
-            ListFooterComponent={matches.length > MAX_RESULTS
-              ? <Text style={styles.more}>+{matches.length - MAX_RESULTS} more. Keep typing to narrow it down.</Text>
-              : null}
-          />
-        )}
-      </View>
 
-      {/* 鍵盤 */}
-      <View style={styles.pad}>
-        {chunks.length > 0 && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chipRow}>
-            {chunks.map(c => <Chip key={c.text} text={c.text} onPress={onChunk} />)}
+          <View style={styles.routeInputBox}>
+            <Text
+              style={[
+                styles.routeBigText,
+                !routeText && { color: '#94A3B8', fontSize: 20, fontWeight: '600' },
+              ]}
+            >
+              {routeText || '請使用下方鍵盤輸入路線'}
+            </Text>
+          </View>
+
+          {/* 常用 / 熱門公車快速膠囊 */}
+          <Text style={styles.quickSectionLabel}>熱門觀光與通勤路線（點擊即查）</Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.quickChipsRow}
+          >
+            {POPULAR_ROUTES.map((item) => (
+              <TouchableOpacity
+                key={item.name}
+                style={styles.quickChip}
+                onPress={() => {
+                  setCity(item.city);
+                  setRouteText(item.name);
+                  handleSearch(item.name, item.city);
+                }}
+              >
+                <Text style={styles.quickChipName}>{item.name}</Text>
+                <Text style={styles.quickChipDesc}>{item.desc}</Text>
+              </TouchableOpacity>
+            ))}
           </ScrollView>
-        )}
-
-        {DIGIT_ROWS.map((row, i) => (
-          <View key={i} style={styles.keyRow}>
-            {row.map(d => <Key key={d} label={d} onPress={onDigit} disabled={loading || !digits.has(d)} />)}
-          </View>
-        ))}
-        <View style={styles.keyRow}>
-          <Key label="⌫" onPress={onBack} disabled={!input} />
-          <Key label="0" onPress={onDigit} disabled={loading || !digits.has('0')} />
-          <Key label="Clear" onPress={onClear} disabled={!input} />
         </View>
 
-        <TouchableOpacity
-          style={[styles.go, !canGo && styles.goOff]}
-          disabled={!canGo}
-          onPress={() => openOnMap(exact[0])}
-        >
-          <Text style={[styles.goText, !canGo && styles.goTextOff]}>
-            {canGo
-              ? `Show ${input} on the map`
-              : exact.length > 1 ? `Pick ${input} from the list` : 'Pick a route'}
-          </Text>
-        </TouchableOpacity>
-      </View>
-    </View>
+        {/* 現代公車專用軟鍵盤卡片 */}
+        <View style={styles.keypadCard}>
+          {/* 顏色路線前綴橫列 */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.prefixRow}
+          >
+            {PREFIX_KEYS.map((p) => (
+              <TouchableOpacity
+                key={p.label}
+                style={[styles.prefixPill, { backgroundColor: p.bg }]}
+                onPress={() => handleKeyPress(p.label)}
+              >
+                <Text style={[styles.prefixText, { color: p.text }]}>{p.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+
+          {/* 數字鍵盤網格 */}
+          <View style={styles.numGrid}>
+            {NUM_ROWS.map((row, rIdx) => (
+              <View key={rIdx} style={styles.numRow}>
+                {row.map((key) => {
+                  const isFunc = key === '重設' || key === '⌫';
+                  return (
+                    <TouchableOpacity
+                      key={key}
+                      activeOpacity={0.7}
+                      style={[styles.numKey, isFunc && styles.numKeyFunc]}
+                      onPress={() => handleKeyPress(key)}
+                    >
+                      <Text
+                        style={[
+                          styles.numKeyText,
+                          isFunc && styles.numKeyFuncText,
+                        ]}
+                      >
+                        {key}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ))}
+          </View>
+
+          {/* 查詢行動按鈕 */}
+          <TouchableOpacity
+            activeOpacity={0.85}
+            disabled={!routeText.trim()}
+            style={[
+              styles.submitBtn,
+              !routeText.trim() && styles.submitBtnDisabled,
+            ]}
+            onPress={() => handleSearch()}
+          >
+            <Ionicons name="map-outline" size={18} color="#FFFFFF" />
+            <Text style={styles.submitBtnText}>
+              {routeText.trim()
+                ? `在地圖上追蹤「${routeText.trim()}」公車動態`
+                : '請先輸入公車路線號碼'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#1a1a2e' },
-
-  header: { paddingTop: 60, paddingHorizontal: 20, paddingBottom: 10 },
-  backButton: { marginBottom: 8, alignSelf: 'flex-start', paddingVertical: 4 },
-  backText: { color: '#3b82f6', fontSize: 16 },
-  title: { color: 'white', fontSize: 30, fontWeight: 'bold', marginBottom: 12 },
-  display: {
-    backgroundColor: '#16213e', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 62,
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#F5F7FA',
   },
-  displayText: { color: 'white', fontSize: 30, fontWeight: '700', flexShrink: 1 },
-  displayHint: { color: '#64748b', fontSize: 16, fontWeight: '400' },
-  displayCount: { color: '#94a3b8', fontSize: 13, marginLeft: 10 },
-
-  list: { flex: 1, paddingHorizontal: 20 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 },
-  emptyTitle: { color: 'white', fontSize: 17, fontWeight: '600', marginBottom: 6, textAlign: 'center' },
-  emptyText: { color: '#94a3b8', fontSize: 14, textAlign: 'center' },
-  retry: { marginTop: 14, backgroundColor: '#3b82f6', borderRadius: 22, paddingHorizontal: 22, minHeight: 44, justifyContent: 'center' },
-  retryText: { color: 'white', fontWeight: 'bold' },
-  more: { color: '#64748b', fontSize: 13, textAlign: 'center', paddingVertical: 12 },
-
-  row: { height: ROW_HEIGHT, justifyContent: 'center', borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.07)' },
-  rowName: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  rowNameText: { color: 'white', fontSize: 20, fontWeight: '700' },
-  rowCity: {
-    color: '#94a3b8', fontSize: 11, backgroundColor: 'rgba(255,255,255,0.1)',
-    paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, overflow: 'hidden',
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
-  rowPath: { color: '#94a3b8', fontSize: 13, marginTop: 2 },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 18,
+    paddingBottom: 32,
+  },
 
-  pad: { backgroundColor: '#12182e', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 26 },
-  chipRow: { gap: 8, paddingHorizontal: 4, paddingBottom: 10 },
-  chip: { minHeight: 42, minWidth: 52, borderRadius: 21, paddingHorizontal: 16, backgroundColor: '#3b82f6', alignItems: 'center', justifyContent: 'center' },
-  chipText: { color: 'white', fontSize: 18, fontWeight: '700' },
+  // 雙北切換分段控制
+  segmentWrap: {
+    flexDirection: 'row',
+    backgroundColor: '#E2E8F0',
+    borderRadius: 16,
+    padding: 4,
+    marginBottom: 14,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  segmentBtnActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  segmentText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  segmentTextActive: {
+    color: '#0F172A',
+    fontWeight: '800',
+  },
 
-  keyRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
-  key: { flex: 1, height: 52, borderRadius: 12, backgroundColor: '#243056', alignItems: 'center', justifyContent: 'center' },
-  keyWide: { flex: 2 },
-  keyAccent: { backgroundColor: '#3b82f6' },
-  keyOff: { backgroundColor: '#161d38' },
-  keyText: { color: 'white', fontSize: 22, fontWeight: '600' },
-  keyTextOff: { color: '#3b4668' },
+  // 路線顯示白色卡片
+  displayCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 14,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  displayLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  cityTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
+  },
+  cityTagText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2563EB',
+  },
+  clearLink: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  routeInputBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 16,
+    height: 62,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    marginBottom: 14,
+  },
+  routeBigText: {
+    fontSize: 32,
+    fontWeight: '800',
+    color: '#0F172A',
+    letterSpacing: 1,
+  },
+  quickSectionLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#64748B',
+    marginBottom: 8,
+  },
+  quickChipsRow: {
+    gap: 8,
+  },
+  quickChip: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  quickChipName: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  quickChipDesc: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 2,
+  },
 
-  go: { marginTop: 2, minHeight: 52, borderRadius: 26, backgroundColor: '#10b981', alignItems: 'center', justifyContent: 'center' },
-  goOff: { backgroundColor: '#161d38' },
-  goText: { color: 'white', fontSize: 16, fontWeight: 'bold' },
-  goTextOff: { color: '#64748b', fontWeight: '600' },
+  // 軟鍵盤卡片
+  keypadCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  prefixRow: {
+    gap: 8,
+    paddingBottom: 12,
+  },
+  prefixPill: {
+    paddingHorizontal: 15,
+    paddingVertical: 9,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  prefixText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  numGrid: {
+    gap: 8,
+    marginBottom: 14,
+  },
+  numRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  numKey: {
+    flex: 1,
+    height: Platform.OS === 'android' ? 52 : 56,
+    borderRadius: 16,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  numKeyFunc: {
+    backgroundColor: '#F1F5F9',
+  },
+  numKeyText: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  numKeyFuncText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  submitBtn: {
+    backgroundColor: '#0F172A',
+    height: 52,
+    borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  submitBtnDisabled: {
+    backgroundColor: '#94A3B8',
+  },
+  submitBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
 });

@@ -148,9 +148,11 @@ export default function TripEditorScreen({ navigation, route }) {
         ts: Date.now(),
       },
     };
-    const hasMap = navigation.getState().routes.some(r => r.name === 'Map');
-    if (hasMap && typeof navigation.popTo === 'function') navigation.popTo('Map', params);
-    else navigation.navigate('Map', params);
+    if (typeof navigation.popTo === 'function') {
+      navigation.popTo('MainExplore', params);
+    } else {
+      navigation.navigate('MainExplore', params);
+    }
   };
 
   const shareTrip = async () => {

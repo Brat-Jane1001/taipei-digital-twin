@@ -1,143 +1,284 @@
 /**
- * PlaceSearchModal - 幫行程選地點
- * 三種來源：App 內的活動地點、Mapbox 地點搜尋（餐廳、景點、地址）、我目前的位置
+ * PlaceSearchModal.js - Google Search Bar 風格即時地理搜尋與自動補全（無寫死資料，即時連線地理 API）
  */
+
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Modal, View, Text, TextInput, StyleSheet, TouchableOpacity, ScrollView,
-  ActivityIndicator, KeyboardAvoidingView, Platform,
+  View,
+  Text,
+  Modal,
+  TextInput,
+  TouchableOpacity,
+  FlatList,
+  StyleSheet,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
 } from 'react-native';
-import * as Location from 'expo-location';
+import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import EventService from '../services/EventService';
-import { MAPBOX_TOKEN } from '../config';
-import { notify } from '../utils/notify';
+const RECENT_STORAGE_KEY = '@taipei_twin_recent_places_v1';
 
-const TAIPEI = { lng: 121.5654, lat: 25.033 };
+// 將輸入的關鍵字在標題中粗體高亮（類似 Google Search Bar Autocomplete）
+function HighlightedTitle({ text, keyword }) {
+  const cleanKw = keyword.trim();
+  if (!cleanKw) {
+    return <Text style={styles.placeName}>{text}</Text>;
+  }
+  const idx = text.toLowerCase().indexOf(cleanKw.toLowerCase());
+  if (idx === -1) {
+    return <Text style={styles.placeName}>{text}</Text>;
+  }
+  const before = text.slice(0, idx);
+  const match = text.slice(idx, idx + cleanKw.length);
+  const after = text.slice(idx + cleanKw.length);
 
-async function searchMapbox(q) {
-  const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(q)}.json`
-    + `?access_token=${MAPBOX_TOKEN}&limit=6&language=en&country=tw&proximity=${TAIPEI.lng},${TAIPEI.lat}`
-    + '&types=poi,address,neighborhood,locality,place';
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(res.status === 401 ? 'The Mapbox token was rejected.' : `Place search failed (${res.status})`);
-  const j = await res.json();
-  return (j.features || []).map(f => ({
-    id: f.id,
-    name: f.text || f.place_name,
-    sub: f.place_name,
-    lat: f.center[1],
-    lng: f.center[0],
-  }));
+  return (
+    <Text style={styles.placeName} numberOfLines={1}>
+      {before}
+      <Text style={styles.placeNameBold}>{match}</Text>
+      {after}
+    </Text>
+  );
 }
 
 export default function PlaceSearchModal({ visible, onClose, onPick }) {
-  const [query, setQuery]     = useState('');
-  const [spots, setSpots]     = useState([]);
+  const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
-  const [busy, setBusy]       = useState(false);
-  const [err, setErr]         = useState('');
-  const [locating, setLocating] = useState(false);
-  const seq = useRef(0);
+  const [recentPlaces, setRecentPlaces] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
+  const abortControllerRef = useRef(null);
+
+  // 載入歷史搜尋紀錄
   useEffect(() => {
-    if (visible) EventService.getAllEvents().then(setSpots).catch(() => {});
-    else { setQuery(''); setResults([]); setErr(''); }
+    if (!visible) return;
+    AsyncStorage.getItem(RECENT_STORAGE_KEY)
+      .then((raw) => {
+        if (raw) setRecentPlaces(JSON.parse(raw));
+      })
+      .catch(() => {});
   }, [visible]);
 
-  const q = query.trim();
-
+  // Debounce 300ms 即時向 Nominatim Geocoding API 查詢雙北與台灣真實地點
   useEffect(() => {
-    if (q.length < 2 || !MAPBOX_TOKEN) { setResults([]); setErr(''); setBusy(false); return undefined; }
-    const mine = ++seq.current;
-    setBusy(true);
-    const t = setTimeout(async () => {
-      try {
-        const r = await searchMapbox(q);
-        if (mine === seq.current) { setResults(r); setErr(''); }
-      } catch (e) {
-        if (mine === seq.current) setErr(e instanceof TypeError ? 'Cannot reach the place search. Check your connection.' : e.message);
-      } finally {
-        if (mine === seq.current) setBusy(false);
-      }
-    }, 400);
-    return () => clearTimeout(t);
-  }, [q]);
-
-  const matchingSpots = spots.filter(s =>
-    !q || `${s.title} ${s.location || ''}`.toLowerCase().includes(q.toLowerCase()));
-
-  const pickHere = async () => {
-    setLocating(true);
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') { notify('Location is off', 'Allow location access, or search for a place.'); return; }
-      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      onPick({ name: 'My location', lat: pos.coords.latitude, lng: pos.coords.longitude });
-    } catch (_) {
-      notify('Could not get your location', 'Try again, or search for a place.');
-    } finally {
-      setLocating(false);
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setResults([]);
+      setLoading(false);
+      setErrorMsg('');
+      return;
     }
+
+    const timer = setTimeout(async () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setLoading(true);
+      setErrorMsg('');
+
+      try {
+        // 優先限定大台北生活圈 viewbox (121.35,24.85 ~ 121.85,25.25)，並回傳繁體中文地址細節
+        const url =
+          `https://nominatim.openstreetmap.org/search?` +
+          `q=${encodeURIComponent(trimmed)}` +
+          `&format=jsonv2&addressdetails=1&limit=10&countrycodes=tw` +
+          `&viewbox=121.35,25.25,121.85,24.85&bounded=0`;
+
+        const res = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8',
+            'User-Agent': 'TaipeiDigitalTwinApp/1.0',
+          },
+        });
+
+        if (!res.ok) throw new Error('Network error');
+        const data = await res.json();
+
+        const mapped = (Array.isArray(data) ? data : []).map((item) => {
+          const addr = item.address || {};
+          const primaryName =
+            item.name ||
+            addr.amenity ||
+            addr.tourism ||
+            addr.leisure ||
+            addr.road ||
+            item.display_name.split(',')[0];
+
+          const city = addr.city || addr.county || '';
+          const district = addr.suburb || addr.district || addr.town || '';
+          const road = addr.road || '';
+          const subAddress = [city, district, road].filter(Boolean).join(' · ');
+
+          return {
+            id: String(item.place_id),
+            name: primaryName.trim(),
+            address: subAddress || item.display_name,
+            lat: parseFloat(item.lat),
+            lng: parseFloat(item.lon),
+          };
+        });
+
+        setResults(mapped);
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          setErrorMsg('暫時無法連線搜尋服務，請檢查網路連線');
+        }
+      } finally {
+        setLoading(false);
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const handleSelectPlace = async (place) => {
+    // 存入最近搜尋紀錄（最多保留 6 筆）
+    try {
+      const nextRecent = [
+        place,
+        ...recentPlaces.filter((p) => p.name !== place.name),
+      ].slice(0, 6);
+      setRecentPlaces(nextRecent);
+      await AsyncStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(nextRecent));
+    } catch (_) {}
+
+    onPick({
+      name: place.name,
+      lat: place.lat,
+      lng: place.lng,
+    });
+    setQuery('');
+    setResults([]);
   };
 
+  const clearRecent = async () => {
+    setRecentPlaces([]);
+    await AsyncStorage.removeItem(RECENT_STORAGE_KEY).catch(() => {});
+  };
+
+  const isTyping = query.trim().length > 0;
+  const displayList = isTyping ? results : recentPlaces;
+
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView style={styles.wrap} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
+      <KeyboardAvoidingView
+        style={styles.backdrop}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <View style={styles.sheet}>
-          <View style={styles.head}>
-            <Text style={styles.title}>Add a stop</Text>
-            <TouchableOpacity onPress={onClose} style={styles.close}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+          {/* Google Search Bar 風格懸浮圓角搜尋框 */}
+          <View style={styles.googleSearchBar}>
+            <TouchableOpacity style={styles.barIconBtn} onPress={onClose}>
+              <Ionicons name="arrow-back" size={20} color="#334155" />
+            </TouchableOpacity>
+
+            <TextInput
+              style={styles.input}
+              placeholder="搜尋任何地點、車站、咖啡廳或景點..."
+              placeholderTextColor="#94A3B8"
+              value={query}
+              onChangeText={setQuery}
+              autoFocus
+              returnKeyType="search"
+            />
+
+            {loading ? (
+              <ActivityIndicator size="small" color="#2563EB" style={{ marginRight: 8 }} />
+            ) : query.length > 0 ? (
+              <TouchableOpacity
+                style={styles.barIconBtn}
+                onPress={() => {
+                  setQuery('');
+                  setResults([]);
+                }}
+              >
+                <Ionicons name="close" size={20} color="#64748B" />
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.barIconBtn}>
+                <Ionicons name="search" size={19} color="#2563EB" />
+              </View>
+            )}
           </View>
 
-          <TextInput
-            style={styles.input}
-            value={query}
-            onChangeText={setQuery}
-            placeholder={MAPBOX_TOKEN ? 'Search a restaurant, sight or address' : 'Filter the spots below'}
-            placeholderTextColor="#64748b"
-            autoCorrect={false}
-          />
-
-          <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 440 }}>
-            {!q && (
-              <TouchableOpacity style={styles.row} onPress={pickHere} disabled={locating}>
-                <Text style={styles.name}>📍  My current location</Text>
-                {locating && <ActivityIndicator color="#fff" />}
+          {/* 狀態標頭列 */}
+          {!isTyping && recentPlaces.length > 0 && (
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>最近搜尋</Text>
+              <TouchableOpacity onPress={clearRecent}>
+                <Text style={styles.clearText}>清除紀錄</Text>
               </TouchableOpacity>
-            )}
+            </View>
+          )}
 
-            {q.length >= 2 && !MAPBOX_TOKEN && (
-              <Text style={styles.note}>Place search needs your Mapbox token in src/config.js. You can still pick from the app's spots.</Text>
-            )}
-            {busy && <ActivityIndicator color="#fff" style={{ margin: 12 }} />}
-            {!!err && <Text style={styles.note}>{err}</Text>}
+          {errorMsg ? (
+            <View style={styles.emptyState}>
+              <Ionicons name="cloud-offline-outline" size={28} color="#94A3B8" />
+              <Text style={styles.emptyText}>{errorMsg}</Text>
+            </View>
+          ) : (
+            <FlatList
+              data={displayList}
+              keyExtractor={(item, index) => `${item.id || item.name}-${index}`}
+              keyboardShouldPersistTaps="handled"
+              style={styles.list}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={styles.suggestionRow}
+                  activeOpacity={0.7}
+                  onPress={() => handleSelectPlace(item)}
+                >
+                  <View style={styles.leadingIconWrap}>
+                    <Ionicons
+                      name={isTyping ? 'location-outline' : 'time-outline'}
+                      size={18}
+                      color="#64748B"
+                    />
+                  </View>
 
-            {results.length > 0 && <Text style={styles.section}>Places</Text>}
-            {results.map(r => (
-              <TouchableOpacity key={r.id} style={styles.row} onPress={() => onPick({ name: r.name, lat: r.lat, lng: r.lng })}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.name} numberOfLines={1}>{r.name}</Text>
-                  <Text style={styles.sub} numberOfLines={1}>{r.sub}</Text>
-                </View>
-              </TouchableOpacity>
-            ))}
+                  <View style={{ flex: 1 }}>
+                    <HighlightedTitle text={item.name} keyword={query} />
+                    {!!item.address && (
+                      <Text style={styles.placeAddress} numberOfLines={1}>
+                        {item.address}
+                      </Text>
+                    )}
+                  </View>
 
-            {matchingSpots.length > 0 && <Text style={styles.section}>Spots in the app</Text>}
-            {matchingSpots.map(s => (
-              <TouchableOpacity key={s.id} style={styles.row} onPress={() => onPick({ name: s.title, lat: s.lat, lng: s.lng })}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.name} numberOfLines={1}>{s.title}</Text>
-                  {!!s.location && <Text style={styles.sub} numberOfLines={1}>{s.location}</Text>}
-                </View>
-              </TouchableOpacity>
-            ))}
-
-            {q.length >= 2 && !busy && !err && results.length === 0 && matchingSpots.length === 0 && MAPBOX_TOKEN ? (
-              <Text style={styles.note}>Nothing found for "{q}".</Text>
-            ) : null}
-          </ScrollView>
+                  <Ionicons name="arrow-up-outline" size={17} color="#94A3B8" style={{ transform: [{ rotate: '-45deg' }] }} />
+                </TouchableOpacity>
+              )}
+              ListEmptyComponent={
+                isTyping && !loading ? (
+                  <View style={styles.emptyState}>
+                    <Ionicons name="search-outline" size={28} color="#94A3B8" />
+                    <Text style={styles.emptyText}>
+                      找不到與「{query.trim()}」相符的地點，請嘗試更完整名稱
+                    </Text>
+                  </View>
+                ) : !isTyping ? (
+                  <View style={styles.emptyState}>
+                    <Ionicons name="compass-outline" size={28} color="#94A3B8" />
+                    <Text style={styles.emptyText}>
+                      輸入關鍵字即時搜尋全台地圖資料庫
+                    </Text>
+                  </View>
+                ) : null
+              }
+            />
+          )}
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -145,17 +286,115 @@ export default function PlaceSearchModal({ visible, onClose, onPick }) {
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.6)' },
-  sheet: { backgroundColor: '#16213e', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 18, paddingBottom: 34 },
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
-  title: { color: 'white', fontSize: 20, fontWeight: 'bold' },
-  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
-  closeText: { color: 'white', fontSize: 20 },
-  input: { backgroundColor: 'rgba(255,255,255,0.08)', color: 'white', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, marginBottom: 8 },
-  section: { color: '#94a3b8', fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 14, marginBottom: 4 },
-  row: { flexDirection: 'row', alignItems: 'center', minHeight: 54, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,255,255,0.12)' },
-  name: { color: 'white', fontSize: 16, fontWeight: '600' },
-  sub: { color: '#94a3b8', fontSize: 12, marginTop: 1 },
-  note: { color: '#cbd5e0', fontSize: 14, padding: 14, lineHeight: 20 },
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.35)',
+    justifyContent: 'flex-start',
+    paddingTop: Platform.OS === 'android' ? 36 : 54,
+    paddingHorizontal: 14,
+  },
+  sheet: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    paddingTop: 10,
+    paddingBottom: 14,
+    maxHeight: '78%',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.14,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+
+  // Google Search Bar 膠囊樣式
+  googleSearchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 26,
+    marginHorizontal: 12,
+    height: 50,
+    paddingHorizontal: 6,
+  },
+  barIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  input: {
+    flex: 1,
+    fontSize: 15.5,
+    color: '#0F172A',
+    paddingHorizontal: 6,
+  },
+
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 6,
+  },
+  sectionTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  clearText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#2563EB',
+  },
+
+  list: {
+    marginTop: 4,
+  },
+  suggestionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  leadingIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  placeName: {
+    fontSize: 15,
+    color: '#334155',
+  },
+  placeNameBold: {
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  placeAddress: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
+  },
+
+  emptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 32,
+    paddingHorizontal: 24,
+    gap: 8,
+  },
+  emptyText: {
+    fontSize: 13.5,
+    color: '#64748B',
+    textAlign: 'center',
+  },
 });
