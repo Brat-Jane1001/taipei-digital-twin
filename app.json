@@ -1,33 +1,54 @@
 {
   "expo": {
-    "name": "taipei-digital-twin",
-    "slug": "taipei-digital-twin",
-    "scheme": "taipeidt",
+    "name": "Taipei Digital Twin",
+    "slug": "tpdgt",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "scheme": "taipeidigitaltwin",
     "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#ffffff"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.tpdgt.taipeidigitaltwin",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "需要您的位置資訊以顯示周邊景點、美食與即時公車動態。"
+      }
     },
     "android": {
+      "package": "com.tpdgt.taipeidigitaltwin",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
-      }
+        "backgroundColor": "#ffffff"
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-status-bar"
-    ]
+      "expo-web-browser",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "允許 Taipei Digital Twin 存取您的位置以推薦周邊景點與路線。"
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "f978f368-1db8-4451-8d9e-1e18eb946f55"
+      }
+    },
+    "owner": "brat_jane1001"
   }
 }

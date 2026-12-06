@@ -1,13 +1,22 @@
 /**
  * src/store/appStore.js
- * 全域狀態管理（含語言安裝包、全 App 多語系字典、Siri 調校語音引擎、行程持久化）
+ * 全域狀態管理（含 Demo Mode 切換、Google 帳號持久化與雲端 KNN 偏好向量同步）
  */
 
 import React, { useEffect, useState, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Speech from 'expo-speech';
 
-const STORAGE_KEY = '@taipei_digital_twin_state_v5';
+const STORAGE_KEY = '@taipei_digital_twin_state_v7';
+const BACKEND_BASE_URL = 'https://tpdgt.onrender.com';
+
+export const DEMO_TAIPEI_STATION = {
+  latitude: 25.0478,
+  longitude: 121.517,
+  city: '台北市',
+  district: '中正區（台北車站）',
+  label: '台北市中正區 · 台北車站',
+};
 
 export const LANGUAGE_PACKS = [
   { code: 'zh-TW', label: '繁體中文（台灣）', nativeName: '繁體中文', size: '內建核心包' },
@@ -18,17 +27,15 @@ export const LANGUAGE_PACKS = [
 
 export const I18N_DICT = {
   'zh-TW': {
-    // 共用
     backBtn: '返回',
     cancelBtn: '取消',
     saveBtn: '儲存',
     okBtn: '太好了',
     navBtn: '導航',
 
-    // 首頁 HomeScreen
     greeting: '早安',
     explorerRole: '探索者',
-    cityBadge: '今日天氣生活提案 · 台北市',
+    cityBadge: '今日即時天氣與街區提案',
     suitablePrefix: '適合活動：',
     launchMap: '開啟 3D 城市地圖導覽',
     busTitle: '公車路線',
@@ -41,7 +48,6 @@ export const I18N_DICT = {
     tripsTitle: '我的行程',
     tripsSub: '個已排定站點 · 支援地圖預覽',
 
-    // 側邊抽屜與語言安裝包
     menuLang: '語言設置',
     menuHistory: '歷史紀錄',
     menuVolume: '音量設置',
@@ -59,12 +65,11 @@ export const I18N_DICT = {
     confirmInstallBtn: '下載並切換',
     updateDoneTitle: '語言更新完畢',
     updateDoneMsg: (name) => `已成功更新為「${name}」，全畫面文字與語音導覽皆已同步完成！`,
-    voiceReadyTest: '您好，語言更新完畢，台北數位孿生語音導覽已切換為繁體中文。',
-    weatherSpeechPrefix: '今日台北',
+    voiceReadyTest: '您好，語言更新完畢，語音導覽已切換為繁體中文。',
+    weatherSpeechPrefix: '您目前所在位置',
     tempUnit: '度',
 
-    // 地圖探索 MainExploreScreen
-    searchPlaceholder: '搜尋 Google 2500+ 評論景點美食...',
+    searchPlaceholder: '搜尋景點、美食或地址...',
     catSpot: '景點',
     catFood: '美食',
     catEvent: '活動',
@@ -78,32 +83,29 @@ export const I18N_DICT = {
     indoorTag: '室內',
     outdoorTag: '戶外',
 
-    // 公車動態 BusKeypadScreen
-    busScreenTitle: '台北公車即時動態',
+    busScreenTitle: '公車即時動態',
     busInputPlaceholder: '輸入公車路線（例如：307、藍1、紅30）',
     busQueryBtn: '查詢到站動態',
     busClearBtn: '清除',
-    busHotRoutes: '熱門觀光路線快選',
+    busHotRoutes: '常用公車路線快選',
     busDirectionTo: '往',
     busStopListTitle: '沿線站牌預估到站',
     busArrivingSoon: '即將進站',
     busMinsAway: (m) => `約 ${m} 分鐘`,
 
-    // 我的行程 TripsScreen
     tripsScreenTitle: '我的旅遊行程規劃',
     shareTripBtn: '分享行程',
     addDayBtn: '新增天數',
     addStopBtn: '新增行程站點',
     viewDayRouteBtn: (d) => `在地圖上查看 Day ${d} 路線`,
-    tripEmptyStops: '這一天尚未安排景點，點擊下方新增站點！',
+    tripEmptyStops: '這一天尚未安排景點，點擊下方搜尋真實地點新增站點！',
     tripStopModalTitle: '新增行程站點',
-    tripStopNamePlaceholder: '景點或餐廳名稱',
-    tripStopTimePlaceholder: '預計時間（例如 14:30 下午）',
+    tripStopNamePlaceholder: '輸入地點或地標名稱（自動定位經緯度）',
+    tripStopTimePlaceholder: '預計時間（例如 14:30）',
     tripStopNotePlaceholder: '備註（選填）',
 
-    // 同好揪團 MeetupsScreen
     meetupsScreenTitle: '同好微旅行揪團',
-    meetupsSubtitle: '與在地旅人一起探索台北巷弄與美食',
+    meetupsSubtitle: '與在地旅人一起探索附近巷弄與美食',
     createMeetupBtn: '發起揪團',
     meetupHostPrefix: '主揪：',
     meetupSpotsLeft: (n) => `尚餘 ${n} 名額`,
@@ -113,30 +115,30 @@ export const I18N_DICT = {
     meetupTimeLabel: '集合時間',
     meetupPlaceLabel: '集合地點',
     meetupModalTitle: '發起新的同好揪團',
-    meetupTitlePlaceholder: '活動主題（例如：大稻埕夕陽攝影團）',
-    meetupPlacePlaceholder: '集合地點（例如：捷運北門站 3 號出口）',
+    meetupTitlePlaceholder: '活動主題',
+    meetupPlacePlaceholder: '集合地點（自動定位經緯度）',
     meetupTimePlaceholder: '集合時間（例如：16:30）',
 
     weather: {
       pleasant: {
         title: '天氣溫和舒適',
-        tip: '微風徐徐、陽光剛好不刺眼，最適合放慢腳步感受台北老街與河岸光影，早晚微涼記得帶件薄外套。',
-        acts: ['大稻埕河岸散步', '百年街屋巡禮', '戶外創意市集'],
+        tip: '微風徐徐、陽光剛好不刺眼，最適合放慢腳步感受街區與河岸光影，早晚微涼記得帶件薄外套。',
+        acts: ['河岸散步', '老街區巡禮', '戶外創意市集'],
       },
       hot: {
         title: '炎熱高溫',
         tip: '戶外紫外線偏強、體感悶熱，記得隨時補充水分並做好防曬，正午時段建議優先安排冷氣室內行程。',
-        acts: ['故宮／美術館看展', '101 室內觀景', '永康街芒果冰消暑'],
+        acts: ['美術館／博物館看展', '室內觀景台', '冰品甜點消暑'],
       },
       drizzle: {
         title: '細雨綿綿',
-        tip: '飄著細雨空氣微涼，帶把折疊傘就能享受不擁擠的台北，適合沿著紅磚騎樓漫步或找間老宅咖啡廳看雨。',
-        acts: ['剝皮寮騎樓漫步', '松菸文創逛展', '老宅手沖咖啡'],
+        tip: '飄著細雨空氣微涼，帶把折疊傘就能享受悠閒步調，適合沿著騎樓漫步或找間老宅咖啡廳看雨。',
+        acts: ['騎樓漫步', '文創園區逛展', '老宅手沖咖啡'],
       },
       heavyRain: {
         title: '滂沱大雨',
-        tip: '雨勢較大且路面濕滑，出門請留意行車與步行安全，建議搭乘捷運直達室內場館。',
-        acts: ['捷運直達室內特展', '百貨美食街巡禮', '熱騰騰牛肉麵暖胃'],
+        tip: '雨勢較大且路面濕滑，出門請留意行車與步行安全，建議搭乘大眾運輸直達室內場館。',
+        acts: ['室內特展', '百貨美食街巡禮', '熱騰騰湯麵暖胃'],
       },
     },
   },
@@ -150,13 +152,13 @@ export const I18N_DICT = {
 
     greeting: 'Good morning',
     explorerRole: 'Explorer',
-    cityBadge: 'Daily Weather Guide · Taipei',
+    cityBadge: 'Live Weather & Local Guide',
     suitablePrefix: 'Recommended: ',
     launchMap: 'Launch 3D City Map',
     busTitle: 'Bus Routes',
     busSub: 'Live arrivals & route tracking',
     voiceTitle: 'Audio Guide',
-    voiceOnSub: 'Tap to play today’s Taipei briefing',
+    voiceOnSub: 'Tap to play today’s local briefing',
     voiceOffSub: 'Tap to enable audio guide',
     meetupTitle: 'Meetups',
     meetupSub: 'local walks open to join',
@@ -182,11 +184,11 @@ export const I18N_DICT = {
     updateDoneTitle: 'Language Updated',
     updateDoneMsg: (name) =>
       `Successfully switched to "${name}". All screens and audio guides are now updated!`,
-    voiceReadyTest: 'Language update complete. Taipei Digital Twin audio guide is now set to English.',
-    weatherSpeechPrefix: 'Today in Taipei, ',
+    voiceReadyTest: 'Language update complete. Audio guide is now set to English.',
+    weatherSpeechPrefix: 'At your current location, ',
     tempUnit: ' degrees.',
 
-    searchPlaceholder: 'Search top-rated Taipei spots & food...',
+    searchPlaceholder: 'Search spots, food or address...',
     catSpot: 'Spots',
     catFood: 'Food',
     catEvent: 'Events',
@@ -200,11 +202,11 @@ export const I18N_DICT = {
     indoorTag: 'Indoor',
     outdoorTag: 'Outdoor',
 
-    busScreenTitle: 'Taipei Live Bus Tracker',
+    busScreenTitle: 'Live Bus Tracker',
     busInputPlaceholder: 'Enter route (e.g. 307, Blue 1, Red 30)',
     busQueryBtn: 'Check Arrivals',
     busClearBtn: 'Clear',
-    busHotRoutes: 'Popular Sightseeing Routes',
+    busHotRoutes: 'Popular Routes',
     busDirectionTo: 'To',
     busStopListTitle: 'Upcoming Stops & ETA',
     busArrivingSoon: 'Arriving',
@@ -215,14 +217,14 @@ export const I18N_DICT = {
     addDayBtn: 'Add Day',
     addStopBtn: 'Add Stop',
     viewDayRouteBtn: (d) => `View Day ${d} Route on Map`,
-    tripEmptyStops: 'No stops planned yet. Tap below to add a stop!',
+    tripEmptyStops: 'No stops planned yet. Tap below to search and add a real place!',
     tripStopModalTitle: 'Add Trip Stop',
-    tripStopNamePlaceholder: 'Place or restaurant name',
-    tripStopTimePlaceholder: 'Time slot (e.g. 14:30 PM)',
+    tripStopNamePlaceholder: 'Place or landmark name',
+    tripStopTimePlaceholder: 'Time slot (e.g. 14:30)',
     tripStopNotePlaceholder: 'Notes (optional)',
 
     meetupsScreenTitle: 'Local Travel Meetups',
-    meetupsSubtitle: 'Explore Taipei alleys and street food with fellow travelers',
+    meetupsSubtitle: 'Explore local alleys and street food with fellow travelers',
     createMeetupBtn: 'Host Walk',
     meetupHostPrefix: 'Host: ',
     meetupSpotsLeft: (n) => `${n} spots left`,
@@ -232,30 +234,30 @@ export const I18N_DICT = {
     meetupTimeLabel: 'Meet Time',
     meetupPlaceLabel: 'Meet Point',
     meetupModalTitle: 'Host a New Meetup',
-    meetupTitlePlaceholder: 'Topic (e.g. Dadaocheng Sunset Walk)',
-    meetupPlacePlaceholder: 'Meeting point (e.g. MRT Beimen Exit 3)',
+    meetupTitlePlaceholder: 'Topic',
+    meetupPlacePlaceholder: 'Meeting point',
     meetupTimePlaceholder: 'Time (e.g. 16:30)',
 
     weather: {
       pleasant: {
         title: 'Mild & Pleasant',
-        tip: 'Gentle breeze and soft sunlight make it ideal for strolling along Dadaocheng riverside and historic streets.',
-        acts: ['Dadaocheng Riverside', 'Historic Street Walk', 'Outdoor Market'],
+        tip: 'Gentle breeze and soft sunlight make it ideal for strolling along riverside paths and historic streets.',
+        acts: ['Riverside Walk', 'Historic Street Walk', 'Outdoor Market'],
       },
       hot: {
         title: 'Hot & Sunny',
         tip: 'Strong UV rays and warm humidity today. Stay hydrated and prioritize air-conditioned indoor galleries at noon.',
-        acts: ['Palace Museum', 'Taipei 101 Observatory', 'Mango Shaved Ice'],
+        acts: ['Art Museum', 'Indoor Observatory', 'Shaved Ice Dessert'],
       },
       drizzle: {
         title: 'Light Drizzle',
-        tip: 'Cool air with light rain. Bring a compact umbrella and enjoy quiet brick arcades or cozy heritage cafes.',
-        acts: ['Bopiliao Arcades', 'Songshan Cultural Park', 'Heritage Cafe'],
+        tip: 'Cool air with light rain. Bring a compact umbrella and enjoy quiet arcades or cozy cafes.',
+        acts: ['Arcade Stroll', 'Cultural Park', 'Heritage Cafe'],
       },
       heavyRain: {
         title: 'Heavy Rain',
-        tip: 'Wet roads and strong showers. Take the MRT directly to indoor exhibitions and comfort food spots.',
-        acts: ['MRT Indoor Exhibits', 'Department Store Dining', 'Hot Beef Noodles'],
+        tip: 'Wet roads and strong showers. Take public transit directly to indoor exhibitions and comfort food spots.',
+        acts: ['Indoor Exhibits', 'Mall Dining', 'Hot Noodle Soup'],
       },
     },
   },
@@ -269,13 +271,13 @@ export const I18N_DICT = {
 
     greeting: 'おはようございます',
     explorerRole: 'エクスプローラー',
-    cityBadge: '今日の天気と街歩き提案 · 台北市',
+    cityBadge: '今日の天気と街歩き提案',
     suitablePrefix: 'おすすめ：',
     launchMap: '3D 都市マップを開く',
     busTitle: 'バス路線',
     busSub: 'リアルタイム運行情報',
     voiceTitle: '音声ガイド',
-    voiceOnSub: 'タップして今日の台北案内を再生',
+    voiceOnSub: 'タップして今日の案内を再生',
     voiceOffSub: 'タップして音声ガイドを有効化',
     meetupTitle: '街歩き仲間',
     meetupSub: '件のミニツアーが参加募集中',
@@ -301,11 +303,11 @@ export const I18N_DICT = {
     updateDoneTitle: '言語の更新完了',
     updateDoneMsg: (name) =>
       `「${name}」への更新が完了しました。画面表示と音声ガイドが切り替わりました！`,
-    voiceReadyTest: '言語の更新が完了しました。台北デジタルツインの音声ガイドを日本語に切り替えました。',
-    weatherSpeechPrefix: '本日の台北は、',
+    voiceReadyTest: '言語の更新が完了しました。音声ガイドを日本語に切り替えました。',
+    weatherSpeechPrefix: '現在地は、',
     tempUnit: '度です。',
 
-    searchPlaceholder: '高評価の台北スポット・グルメを検索...',
+    searchPlaceholder: 'スポット・グルメを検索...',
     catSpot: '観光地',
     catFood: 'グルメ',
     catEvent: 'イベント',
@@ -319,11 +321,11 @@ export const I18N_DICT = {
     indoorTag: '屋内',
     outdoorTag: '屋外',
 
-    busScreenTitle: '台北バス運行情報',
+    busScreenTitle: 'バス運行情報',
     busInputPlaceholder: '路線番号を入力（例：307、藍1、紅30）',
     busQueryBtn: '到着時刻を検索',
     busClearBtn: 'クリア',
-    busHotRoutes: '人気の観光バス路線',
+    busHotRoutes: '人気のバス路線',
     busDirectionTo: '行き先：',
     busStopListTitle: '停留所別 到着予測',
     busArrivingSoon: 'まもなく到着',
@@ -341,7 +343,7 @@ export const I18N_DICT = {
     tripStopNotePlaceholder: 'メモ（任意）',
 
     meetupsScreenTitle: '街歩き仲間募集',
-    meetupsSubtitle: '地元の旅行者と一緒に台北の路地やグルメを散策しよう',
+    meetupsSubtitle: '地元の旅行者と一緒に路地やグルメを散策しよう',
     createMeetupBtn: '募集する',
     meetupHostPrefix: '主催：',
     meetupSpotsLeft: (n) => `残り ${n} 名`,
@@ -351,30 +353,30 @@ export const I18N_DICT = {
     meetupTimeLabel: '集合時間',
     meetupPlaceLabel: '集合場所',
     meetupModalTitle: '新しい街歩きを募集',
-    meetupTitlePlaceholder: 'タイトル（例：大稲埕の夕日散歩）',
-    meetupPlacePlaceholder: '集合場所（例：MRT北門駅 3番出口）',
+    meetupTitlePlaceholder: 'タイトル',
+    meetupPlacePlaceholder: '集合場所',
     meetupTimePlaceholder: '時間（例：16:30）',
 
     weather: {
       pleasant: {
         title: '穏やかで快適',
-        tip: '心地よい風と柔らかな日差しで、大稲埕のリバーサイドやレトロな街並みの散策に最適です。',
-        acts: ['大稲埕リバーサイド', '歴史街屋めぐり', '屋外マーケット'],
+        tip: '心地よい風と柔らかな日差しで、リバーサイドやレトロな街並みの散策に最適です。',
+        acts: ['リバーサイド散歩', '歴史街屋めぐり', '屋外マーケット'],
       },
       hot: {
         title: '真夏日・高温',
         tip: '日差しが強く蒸し暑い一日です。こまめに水分補給をし、日中は冷房の効いた屋内施設がおすすめです。',
-        acts: ['故宮博物院', '台北101展望台', 'マンゴーかき氷'],
+        acts: ['美術館・博物館', '屋内展望台', 'かき氷スイーツ'],
       },
       drizzle: {
         title: '小雨模様',
-        tip: 'しっとりとした涼しい空気です。折りたたみ傘を持って、赤レンガの騎楼や古民家カフェを楽しみましょう。',
-        acts: ['剥皮寮の騎楼散策', '松山文創園区', '古民家カフェ'],
+        tip: 'しっとりとした涼しい空気です。折りたたみ傘を持って、騎楼や古民家カフェを楽しみましょう。',
+        acts: ['騎楼散策', '文創園区', '古民家カフェ'],
       },
       heavyRain: {
         title: '激しい雨',
-        tip: '雨脚が強く足元が滑りやすくなっています。MRTで直結の屋内展示や温かいグルメをお楽しみください。',
-        acts: ['MRT直結の屋内展示', 'デパートグルメ', '熱々の牛肉麺'],
+        tip: '雨脚が強く足元が滑りやすくなっています。公共交通機関で屋内展示や温かいグルメをお楽しみください。',
+        acts: ['屋内展示', 'デパートグルメ', '温かい麺料理'],
       },
     },
   },
@@ -388,13 +390,13 @@ export const I18N_DICT = {
 
     greeting: '좋은 아침입니다',
     explorerRole: '탐험가',
-    cityBadge: '오늘의 날씨와 여행 제안 · 타이베이',
+    cityBadge: '오늘의 날씨와 여행 제안',
     suitablePrefix: '추천 활동: ',
     launchMap: '3D 도시 지도 열기',
     busTitle: '버스 노선',
     busSub: '실시간 도착 및 노선 추적',
     voiceTitle: '음성 가이드',
-    voiceOnSub: '탭하여 오늘의 타이베이 안내 듣기',
+    voiceOnSub: '탭하여 오늘의 안내 듣기',
     voiceOffSub: '탭하여 음성 가이드 켜기',
     meetupTitle: '동행 모임',
     meetupSub: '개의 로컬 투어 참여 가능',
@@ -420,11 +422,11 @@ export const I18N_DICT = {
     updateDoneTitle: '언어 업데이트 완료',
     updateDoneMsg: (name) =>
       `"${name}"(으)로 업데이트가 완료되었습니다. 전체 화면과 음성 가이드가 적용되었습니다!`,
-    voiceReadyTest: '언어 업데이트가 완료되었습니다. 타이베이 디지털 트윈 음성 가이드가 한국어로 설정되었습니다.',
-    weatherSpeechPrefix: '오늘 타이베이는 ',
+    voiceReadyTest: '언어 업데이트가 완료되었습니다. 음성 가이드가 한국어로 설정되었습니다.',
+    weatherSpeechPrefix: '현재 위치는 ',
     tempUnit: '도입니다.',
 
-    searchPlaceholder: '인기 타이베이 명소 및 맛집 검색...',
+    searchPlaceholder: '명소 및 맛집 검색...',
     catSpot: '명소',
     catFood: '맛집',
     catEvent: '이벤트',
@@ -438,11 +440,11 @@ export const I18N_DICT = {
     indoorTag: '실내',
     outdoorTag: '야외',
 
-    busScreenTitle: '타이베이 실시간 버스',
+    busScreenTitle: '실시간 버스',
     busInputPlaceholder: '노선 번호 입력 (예: 307, 藍1, 紅30)',
     busQueryBtn: '도착 정보 조회',
     busClearBtn: '지우기',
-    busHotRoutes: '인기 관광 버스 노선',
+    busHotRoutes: '인기 버스 노선',
     busDirectionTo: '방면:',
     busStopListTitle: '정류장별 도착 예정 시간',
     busArrivingSoon: '곧 도착',
@@ -460,7 +462,7 @@ export const I18N_DICT = {
     tripStopNotePlaceholder: '메모 (선택 사항)',
 
     meetupsScreenTitle: '로컬 여행 동행 모임',
-    meetupsSubtitle: '현지 여행자들과 함께 타이베이 골목과 맛집을 탐험하세요',
+    meetupsSubtitle: '현지 여행자들과 함께 골목과 맛집을 탐험하세요',
     createMeetupBtn: '모임 만들기',
     meetupHostPrefix: '호스트: ',
     meetupSpotsLeft: (n) => `잔여 ${n}석`,
@@ -470,30 +472,30 @@ export const I18N_DICT = {
     meetupTimeLabel: '모임 시간',
     meetupPlaceLabel: '모임 장소',
     meetupModalTitle: '새 동행 모임 만들기',
-    meetupTitlePlaceholder: '모임 주제 (예: 다다오청 노을 산책)',
-    meetupPlacePlaceholder: '모임 장소 (예: 베이먼역 3번 출구)',
+    meetupTitlePlaceholder: '모임 주제',
+    meetupPlacePlaceholder: '모임 장소',
     meetupTimePlaceholder: '시간 (예: 16:30)',
 
     weather: {
       pleasant: {
         title: '온화하고 쾌적함',
-        tip: '선선한 바람과 부드러운 햇살 덕분에 다다오청 강변과 옛 거리를 천천히 산책하기 가장 좋은 날씨입니다.',
-        acts: ['다다오청 강변 산책', '옛 거리 탐방', '야외 플리마켓'],
+        tip: '선선한 바람과 부드러운 햇살 덕분에 강변과 옛 거리를 천천히 산책하기 가장 좋은 날씨입니다.',
+        acts: ['강변 산책', '옛 거리 탐방', '야외 플리마켓'],
       },
       hot: {
         title: '무더운 날씨',
         tip: '자외선이 강하고 덥습니다. 수분을 충분히 섭취하고 한낮에는 시원한 실내 전시관 일정을 추천합니다.',
-        acts: ['국립고궁박물원', '타이베이 101 전망대', '망고 빙수'],
+        acts: ['미술관・박물관', '실내 전망대', '빙수 디저트'],
       },
       drizzle: {
         title: '보슬비 내림',
-        tip: '선선한 공기와 함께 가벼운 비가 내립니다. 작은 우산을 챙겨 붉은 벽돌 아케이드나 감성 카페를 즐겨보세요.',
-        acts: ['보피랴오 아케이드', '쑹산 문화창의공원', '한옥풍 로컬 카페'],
+        tip: '선선한 공기와 함께 가벼운 비가 내립니다. 작은 우산을 챙겨 아케이드나 감성 카페를 즐겨보세요.',
+        acts: ['아케이드 산책', '문화창의공원', '로컬 카페'],
       },
       heavyRain: {
         title: '강한 비',
-        tip: '비가 많이 내리고 노면이 미끄럽습니다. 지하철로 바로 연결되는 실내 전시와 따뜻한 음식을 추천합니다.',
-        acts: ['지하철 연결 실내 전시', '백화점 미식 투어', '따뜻한 우육면'],
+        tip: '비가 많이 내리고 노면이 미끄럽습니다. 대중교통으로 바로 연결되는 실내 전시와 따뜻한 음식을 추천합니다.',
+        acts: ['실내 전시', '백화점 미식 투어', '따뜻한 국수'],
       },
     },
   },
@@ -543,35 +545,14 @@ export async function speakSiriStyle(
 const DEFAULT_TRIPS = [
   {
     day: 1,
-    subtitle: '老城文化與河岸夕陽線',
-    stops: [
-      {
-        id: 'st-101',
-        name: '大稻埕迪化街歷史街區',
-        lat: 25.0558,
-        lng: 121.5096,
-        timeSlot: '13:30 下午',
-        score: '9.4',
-        tag: '免費取消 · 文化首選',
-        note: '永樂市場周邊老宅咖啡與百年南北貨巡禮',
-        image: 'https://images.unsplash.com/photo-1524661135-423995f22d0b?w=800',
-      },
-      {
-        id: 'st-102',
-        name: '寧夏夜市美食街',
-        lat: 25.0559,
-        lng: 121.5153,
-        timeSlot: '17:30 傍晚',
-        score: '9.1',
-        tag: '高人氣在地美食',
-        note: '步行約 9 分鐘可達，建議傍晚六點前抵達',
-        image: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=800',
-      },
-    ],
+    subtitle: 'Day 1',
+    stops: [],
   },
 ];
 
 let globalState = {
+  userProfile: null,
+  demoMode: false,
   language: 'zh-TW',
   installedLanguages: ['zh-TW'],
   voiceVolume: 0.85,
@@ -580,16 +561,35 @@ let globalState = {
   userPrefs: {},
   swipeCount: 0,
   events: [],
-  tripTitle: '台北週末微旅行',
+  tripTitle: '我的行程規劃',
   tripDays: DEFAULT_TRIPS,
 };
 
 let initialized = false;
 const listeners = new Set();
+let syncTimer = null;
+
+function scheduleCloudKnnSync() {
+  const sub = globalState.userProfile?.google_sub;
+  if (!sub) return;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    fetch(`${BACKEND_BASE_URL}/api/user/knn-sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        google_sub: sub,
+        knn_prefs: globalState.userPrefs,
+        swipe_count: globalState.swipeCount,
+        visit_history: globalState.visitHistory,
+      }),
+    }).catch(() => {});
+  }, 1500); // 防抖 1.5 秒，連續滑卡時合併成一次請求寫入資料庫
+}
 
 function emitChange() {
   listeners.forEach((fn) => fn({ ...globalState }));
-  const { events, ...persistPayload } = globalState;
+  const { events, demoMode, ...persistPayload } = globalState;
   AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistPayload)).catch(() => {});
 }
 
@@ -611,6 +611,7 @@ function ensureHydrated() {
       const parsed = JSON.parse(raw);
       globalState = {
         ...globalState,
+        ...(parsed.userProfile ? { userProfile: parsed.userProfile } : {}),
         ...(parsed.language ? { language: parsed.language } : {}),
         ...(Array.isArray(parsed.installedLanguages)
           ? { installedLanguages: parsed.installedLanguages }
@@ -645,6 +646,44 @@ export function useAppStore() {
     const handler = (next) => setSnap(next);
     listeners.add(handler);
     return () => listeners.delete(handler);
+  }, []);
+
+  const setUserProfile = useCallback(
+    (userProfile) => updateGlobalState({ userProfile }),
+    []
+  );
+
+  const logoutUser = useCallback(() => {
+    if (syncTimer) clearTimeout(syncTimer);
+    updateGlobalState({ userProfile: null });
+  }, []);
+
+  const hydrateUserKnnFromCloud = useCallback((cloudData) => {
+    updateGlobalState((prev) => {
+      const mergedPrefs = { ...(cloudData?.knn_prefs || {}) };
+      Object.entries(prev.userPrefs || {}).forEach(([k, v]) => {
+        if (mergedPrefs[k] == null) mergedPrefs[k] = v;
+      });
+      return {
+        userPrefs: mergedPrefs,
+        swipeCount: Math.max(prev.swipeCount || 0, cloudData?.swipe_count || 0),
+        visitHistory:
+          Array.isArray(cloudData?.visit_history) && cloudData.visit_history.length > 0
+            ? cloudData.visit_history
+            : prev.visitHistory,
+      };
+    });
+    scheduleCloudKnnSync();
+  }, []);
+
+  const setDemoMode = useCallback((demoMode) => updateGlobalState({ demoMode: Boolean(demoMode) }), []);
+  const toggleDemoMode = useCallback(() => {
+    let nextValue = false;
+    updateGlobalState((prev) => {
+      nextValue = !prev.demoMode;
+      return { demoMode: nextValue };
+    });
+    return nextValue;
   }, []);
 
   const setLanguage = useCallback((language) => updateGlobalState({ language }), []);
@@ -684,10 +723,12 @@ export function useAppStore() {
         ...prev.visitHistory.filter((item) => item.title !== entry.title).slice(0, 29),
       ],
     }));
+    scheduleCloudKnnSync();
   }, []);
 
   const clearHistory = useCallback(() => {
     updateGlobalState({ visitHistory: [] });
+    scheduleCloudKnnSync();
   }, []);
 
   const recordSwipePreference = useCallback((tags, category, direction) => {
@@ -706,11 +747,17 @@ export function useAppStore() {
         swipeCount: prev.swipeCount + 1,
       };
     });
+    scheduleCloudKnnSync();
   }, []);
 
   return {
     ...snap,
     t: I18N_DICT[snap.language] || I18N_DICT['zh-TW'],
+    setUserProfile,
+    logoutUser,
+    hydrateUserKnnFromCloud,
+    setDemoMode,
+    toggleDemoMode,
     setLanguage,
     installLanguagePack,
     setVoiceVolume,

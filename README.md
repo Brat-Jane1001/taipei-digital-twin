@@ -1,6 +1,6 @@
 
 ```
-taipei-digital-twin-broken
+taipei-digital-twin
 ├─ app.json
 ├─ App.tsx
 ├─ assets
@@ -30,7 +30,8 @@ taipei-digital-twin-broken
 │  │     └─ SunMoonCard.js
 │  ├─ config.js
 │  ├─ hooks
-│  │  └─ usePlayerLocation.js
+│  │  ├─ usePlayerLocation.js
+│  │  └─ useUserLocation.js
 │  ├─ screens
 │  │  ├─ BusKeypadScreen.js
 │  │  ├─ CreateMeetupScreen.js
@@ -48,6 +49,7 @@ taipei-digital-twin-broken
 │  │  ├─ BusService.js
 │  │  ├─ DeviceService.js
 │  │  ├─ EventService.js
+│  │  ├─ LiveWeather.js
 │  │  ├─ LocationService.js
 │  │  ├─ MeetupService.js
 │  │  ├─ NavigationService.js
@@ -58,6 +60,7 @@ taipei-digital-twin-broken
 │  │  └─ appStore.js
 │  └─ utils
 │     ├─ busKeypad.js
+│     ├─ geo.js
 │     ├─ notify.js
 │     └─ weather.js
 ├─ taipei-digital-twin.code-workspace

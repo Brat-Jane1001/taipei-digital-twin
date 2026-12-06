@@ -1,6 +1,6 @@
 /**
  * src/screens/HomeScreen.js
- * 純白探索儀表板主畫面
+ * 純白探索儀表板主畫面（含一鍵切換 DEMO MODE：台北車站 / 手機真實 GPS）
  */
 
 import React, { useEffect, useState, useMemo } from 'react';
@@ -14,6 +14,7 @@ import {
   Platform,
   Pressable,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,6 +25,9 @@ import {
   I18N_DICT,
   speakSiriStyle,
 } from '../store/appStore';
+import useUserLocation from '../hooks/useUserLocation';
+import { fetchCurrentWeather } from '../services/LiveWeather';
+import MeetupService from '../services/MeetupService';
 
 const VOLUMES = [
   { value: 0.0, label: '靜音' },
@@ -66,10 +70,13 @@ export default function HomeScreen({ navigation, route }) {
   const username = route?.params?.username || '訪客旅人';
   const avatarChar = username.slice(0, 1).toUpperCase();
 
+  const { coords, city, district, label: placeLabel, status: locStatus, isDemo } = useUserLocation();
+
   const [weatherState, setWeatherState] = useState({
-    temp: 22,
+    temp: null,
     templateKey: 'pleasant',
   });
+  const [meetupCount, setMeetupCount] = useState(0);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeSubPanel, setActiveSubPanel] = useState('menu');
@@ -80,6 +87,8 @@ export default function HomeScreen({ navigation, route }) {
   const [completedLangName, setCompletedLangName] = useState(null);
 
   const {
+    demoMode,
+    toggleDemoMode,
     language,
     installedLanguages,
     installLanguagePack,
@@ -115,26 +124,88 @@ export default function HomeScreen({ navigation, route }) {
     return `${d.getMonth() + 1}月${d.getDate()}日 ${weeks[d.getDay()]}`;
   }, [language]);
 
+  const weatherGridKey = coords
+    ? `${coords.latitude.toFixed(2)},${coords.longitude.toFixed(2)}`
+    : null;
+
   useEffect(() => {
-    fetch(
-      'https://api.open-meteo.com/v1/forecast?latitude=25.0478&longitude=121.5170&current_weather=true'
-    )
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.current_weather) {
-          const tempVal = Math.round(data.current_weather.temperature);
-          const code = data.current_weather.weathercode;
-          setWeatherState({
-            temp: tempVal,
-            templateKey: resolveWeatherTemplateKey(tempVal, code),
-          });
-        }
+    if (!coords || !weatherGridKey) return;
+    let cancelled = false;
+    fetchCurrentWeather(coords)
+      .then(({ temp, code }) => {
+        if (cancelled) return;
+        setWeatherState({
+          temp,
+          templateKey: resolveWeatherTemplateKey(temp, code),
+        });
       })
       .catch(() => {});
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [weatherGridKey]);
+
+  useEffect(() => {
+    let active = true;
+    const loadMeetupCount = async () => {
+      try {
+        if (MeetupService?.list) {
+          const list = await MeetupService.list();
+          if (active && Array.isArray(list)) setMeetupCount(list.length);
+        }
+      } catch (_) {}
+    };
+    loadMeetupCount();
+    const unsub = navigation.addListener('focus', loadMeetupCount);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [navigation]);
 
   const visualMeta = WEATHER_VISUAL_META[weatherState.templateKey];
   const localizedWeather = t.weather[weatherState.templateKey];
+
+  const cityBadgeText = useMemo(() => {
+    if (isDemo) {
+      return 'DEMO MODE · 台北市中正區（台北車站）';
+    }
+    const lead = String(t.cityBadge).split(' · ')[0];
+    const fullPlace = [city, district].filter(Boolean).join(' ') || placeLabel;
+    if (fullPlace) return `${lead} · ${fullPlace}`;
+    if (locStatus === 'denied') return `${lead} · 請開啟定位權限`;
+    return `${lead} · GPS 定位中...`;
+  }, [isDemo, t.cityBadge, city, district, placeLabel, locStatus]);
+
+  // 一鍵切換 DEMO MODE（台北車站 <-> 手機真實 GPS）
+  const handleToggleDemoMode = () => {
+    const nextIsDemo = toggleDemoMode();
+    if (nextIsDemo) {
+      Alert.alert(
+        '切換成DEMO MODE',
+        '預設位置已切換為「台北車站」（25.0478, 121.5170）',
+        [{ text: '確定' }]
+      );
+      if (voiceEnabled && voiceVolume > 0) {
+        speakSiriStyle('已切換成 DEMO MODE，目前預設位置為台北車站。', {
+          language: 'zh-TW',
+          volume: voiceVolume,
+        });
+      }
+    } else {
+      Alert.alert(
+        '已切回手機即時定位',
+        '位置已恢復跟隨手機真實 GPS 定位',
+        [{ text: '確定' }]
+      );
+      if (voiceEnabled && voiceVolume > 0) {
+        speakSiriStyle('已恢復跟隨手機即時定位。', {
+          language: 'zh-TW',
+          volume: voiceVolume,
+        });
+      }
+    }
+  };
 
   const openProfileMenu = () => {
     setActiveSubPanel('menu');
@@ -153,10 +224,7 @@ export default function HomeScreen({ navigation, route }) {
     if (installingCode) return;
     if (langItem.code === language) return;
     const isInstalled = (installedLanguages || ['zh-TW']).includes(langItem.code);
-    setPendingLangPack({
-      ...langItem,
-      isInstalled,
-    });
+    setPendingLangPack({ ...langItem, isInstalled });
   };
 
   const handleConfirmLanguageSwitch = () => {
@@ -197,10 +265,7 @@ export default function HomeScreen({ navigation, route }) {
     setVoiceVolume(vol);
     setVoiceEnabled(vol > 0);
     if (vol > 0) {
-      speakSiriStyle(t.voiceReadyTest, {
-        language,
-        volume: vol,
-      });
+      speakSiriStyle(t.voiceReadyTest, { language, volume: vol });
     } else {
       Speech.stop();
     }
@@ -210,7 +275,9 @@ export default function HomeScreen({ navigation, route }) {
     const nextState = !voiceEnabled;
     setVoiceEnabled(nextState);
     if (nextState) {
-      const sentence = `${t.weatherSpeechPrefix}${localizedWeather.title}，${weatherState.temp}${t.tempUnit} ${localizedWeather.tip}`;
+      const placeSpeak = [city, district].filter(Boolean).join('') || placeLabel || '';
+      const tempSpeak = weatherState.temp !== null ? `，${weatherState.temp}${t.tempUnit}` : '';
+      const sentence = `${placeSpeak || t.weatherSpeechPrefix}${localizedWeather.title}${tempSpeak}。${localizedWeather.tip}`;
       speakSiriStyle(sentence, {
         language,
         volume: voiceVolume || 0.85,
@@ -230,9 +297,10 @@ export default function HomeScreen({ navigation, route }) {
         {/* 頂部問候列 */}
         <View style={styles.topHeader}>
           <View style={{ flex: 1, paddingRight: 10 }}>
-            <TouchableOpacity onPress={() => navigation.navigate('Weather')}>
+            <TouchableOpacity onPress={() => navigation.navigate('Weather', { coords, placeLabel })}>
               <Text style={styles.dateWeatherText}>
-                {todayLabel} · {weatherState.temp}°C {localizedWeather.title}
+                {todayLabel} · {weatherState.temp !== null ? `${weatherState.temp}°C ` : ''}
+                {localizedWeather.title}
               </Text>
             </TouchableOpacity>
             <Text style={styles.greetingTitle} numberOfLines={1}>
@@ -241,6 +309,30 @@ export default function HomeScreen({ navigation, route }) {
           </View>
 
           <View style={styles.topRightIcons}>
+            {/* 首頁右上角快速 DEMO 切換按鍵 */}
+            <TouchableOpacity
+              style={[
+                styles.demoPillBtn,
+                demoMode && styles.demoPillBtnActive,
+              ]}
+              onPress={handleToggleDemoMode}
+              activeOpacity={0.8}
+            >
+              <Ionicons
+                name={demoMode ? 'navigate-circle' : 'locate-outline'}
+                size={15}
+                color={demoMode ? '#FFFFFF' : '#0F172A'}
+              />
+              <Text
+                style={[
+                  styles.demoPillText,
+                  demoMode && styles.demoPillTextActive,
+                ]}
+              >
+                {demoMode ? 'DEMO' : 'GPS'}
+              </Text>
+            </TouchableOpacity>
+
             <TouchableOpacity
               style={styles.iconCircleBtn}
               onPress={() => navigation.navigate('Events')}
@@ -261,21 +353,33 @@ export default function HomeScreen({ navigation, route }) {
         <View style={styles.heroCard}>
           <View style={styles.weatherHeaderRow}>
             <View style={{ flex: 1 }}>
-              <View style={styles.locationBadge}>
+              <View
+                style={[
+                  styles.locationBadge,
+                  isDemo && { backgroundColor: '#FEF3C7' },
+                ]}
+              >
                 <View
                   style={[
                     styles.statusDot,
-                    { backgroundColor: visualMeta.accentColor },
+                    { backgroundColor: isDemo ? '#D97706' : coords ? '#10B981' : visualMeta.accentColor },
                   ]}
                 />
-                <Text style={styles.locationBadgeText}>{t.cityBadge}</Text>
+                <Text
+                  style={[
+                    styles.locationBadgeText,
+                    isDemo && { color: '#92400E', fontWeight: '700' },
+                  ]}
+                >
+                  {cityBadgeText}
+                </Text>
               </View>
               <Text style={styles.weatherStatusTitle}>{localizedWeather.title}</Text>
             </View>
 
             <TouchableOpacity
               activeOpacity={0.8}
-              onPress={() => navigation.navigate('Weather')}
+              onPress={() => navigation.navigate('Weather', { coords, placeLabel })}
               style={[
                 styles.tempBadgeBox,
                 { backgroundColor: visualMeta.badgeBg },
@@ -292,7 +396,7 @@ export default function HomeScreen({ navigation, route }) {
                   { color: visualMeta.accentColor },
                 ]}
               >
-                {weatherState.temp}°C
+                {weatherState.temp !== null ? `${weatherState.temp}°C` : '--°C'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -376,7 +480,9 @@ export default function HomeScreen({ navigation, route }) {
               <Ionicons name="people-outline" size={20} color="#0F172A" />
               <Text style={styles.cardHeaderLabel}>{t.meetupTitle}</Text>
             </View>
-            <Text style={styles.cardBigStat}>03</Text>
+            <Text style={styles.cardBigStat}>
+              {String(meetupCount).padStart(2, '0')}
+            </Text>
             <Text style={styles.cardFooterSub} numberOfLines={1}>
               {t.meetupSub}
             </Text>
@@ -421,12 +527,37 @@ export default function HomeScreen({ navigation, route }) {
               </View>
               <Text style={styles.drawerUserName}>{username}</Text>
               <Text style={styles.drawerUserHandle}>
-                @taipei_explorer · {t.explorerRole}
+                {coords
+                  ? `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}${isDemo ? ' (DEMO)' : ''}`
+                  : t.explorerRole}
               </Text>
             </View>
 
             {activeSubPanel === 'menu' && (
               <View style={styles.drawerMenuList}>
+                {/* 抽屜內的 DEMO MODE 切換開關 */}
+                <TouchableOpacity
+                  style={[
+                    styles.twitterMenuItem,
+                    demoMode && { backgroundColor: '#FEF3C7' },
+                  ]}
+                  onPress={handleToggleDemoMode}
+                >
+                  <Ionicons
+                    name={demoMode ? 'navigate-circle' : 'navigate-circle-outline'}
+                    size={24}
+                    color={demoMode ? '#D97706' : '#0F172A'}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.twitterMenuText}>
+                      {demoMode ? 'DEMO MODE（開啟中）' : '切換為 DEMO MODE'}
+                    </Text>
+                    <Text style={styles.twitterMenuSub}>
+                      {demoMode ? '目前鎖定台北車站 · 點擊切回手機 GPS' : '點擊將預設位置設為台北車站'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
                 <TouchableOpacity
                   style={styles.twitterMenuItem}
                   onPress={() => setActiveSubPanel('language')}
@@ -471,7 +602,6 @@ export default function HomeScreen({ navigation, route }) {
               </View>
             )}
 
-            {/* 語言安裝包管理面板 */}
             {activeSubPanel === 'language' && (
               <View style={styles.subPanelBox}>
                 <TouchableOpacity
@@ -643,7 +773,6 @@ export default function HomeScreen({ navigation, route }) {
             </View>
           </SafeAreaView>
 
-          {/* 防誤觸彈窗 1：「將切換成某某語言」二次確認彈窗 */}
           {pendingLangPack && (
             <View style={styles.centerDialogOverlay}>
               <View style={styles.centerDialogCard}>
@@ -683,7 +812,6 @@ export default function HomeScreen({ navigation, route }) {
             </View>
           )}
 
-          {/* 完成彈窗 2：「語言更新完畢」確認彈窗 */}
           {completedLangName && (
             <View style={styles.centerDialogOverlay}>
               <View style={styles.centerDialogCard}>
@@ -736,7 +864,30 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     letterSpacing: -0.5,
   },
-  topRightIcons: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  topRightIcons: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  demoPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 36,
+    paddingHorizontal: 10,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  demoPillBtnActive: {
+    backgroundColor: '#D97706',
+    borderColor: '#D97706',
+  },
+  demoPillText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  demoPillTextActive: {
+    color: '#FFFFFF',
+  },
   iconCircleBtn: {
     width: 40,
     height: 40,

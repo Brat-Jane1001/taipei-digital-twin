@@ -1,9 +1,9 @@
 /**
  * src/screens/TripsScreen.js
- * 我的旅遊行程規劃（支援全介面多語系、整日地圖路線預覽、單點導航）
+ * 我的旅遊行程規劃（支援真實 Geocoding 地點搜尋取得精準座標、整日地圖路線預覽、單點導航）
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -13,21 +13,97 @@ import {
   TextInput,
   Modal,
   Share,
+  ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppStore } from '../store/appStore';
+import useUserLocation from '../hooks/useUserLocation';
+
+const MAPBOX_TOKEN =
+  'pk.eyJ1IjoiY29vbGVzdDEwMDEiLCJhIjoiY21uYmY2cnNpMHRiaDJxcTI4NHRmbnB2MSJ9.wFN8MhodEVQ04Rp17A4V8A';
+
+async function geocodePlace(query, proximityCoords) {
+  const clean = query.trim();
+  if (!clean) return [];
+
+  try {
+    const prox = proximityCoords
+      ? `&proximity=${proximityCoords.longitude},${proximityCoords.latitude}`
+      : '';
+    const url =
+      `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(clean)}.json` +
+      `?country=tw&language=zh-Hant&limit=5${prox}&access_token=${MAPBOX_TOKEN}`;
+    const res = await fetch(url);
+    const data = await res.json();
+    if (Array.isArray(data?.features) && data.features.length > 0) {
+      return data.features.map((f) => ({
+        id: f.id,
+        name: f.text || clean,
+        address: f.place_name || '',
+        lat: f.center[1],
+        lng: f.center[0],
+      }));
+    }
+  } catch (_) {}
+
+  try {
+    const nomUrl =
+      `https://nominatim.openstreetmap.org/search?format=json&countrycodes=tw&limit=5&q=${encodeURIComponent(clean)}`;
+    const res = await fetch(nomUrl, {
+      headers: { 'Accept-Language': 'zh-TW', 'User-Agent': 'TaipeiNowApp/1.0' },
+    });
+    const list = await res.json();
+    if (Array.isArray(list)) {
+      return list.map((item, idx) => ({
+        id: `nom-${idx}-${item.place_id}`,
+        name: item.name || clean,
+        address: item.display_name || '',
+        lat: parseFloat(item.lat),
+        lng: parseFloat(item.lon),
+      }));
+    }
+  } catch (_) {}
+
+  return [];
+}
 
 export default function TripsScreen({ navigation }) {
   const { t, tripTitle, tripDays, setTripDays } = useAppStore();
+  const { coords } = useUserLocation();
+
   const [activeDay, setActiveDay] = useState(1);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [stopName, setStopName] = useState('');
   const [stopTime, setStopTime] = useState('15:00');
   const [stopNote, setStopNote] = useState('');
 
+  const [geoResults, setGeoResults] = useState([]);
+  const [selectedGeo, setSelectedGeo] = useState(null);
+  const [isSearchingGeo, setIsSearchingGeo] = useState(false);
+
   const currentDayObj =
     tripDays.find((d) => d.day === activeDay) || tripDays[0];
+
+  useEffect(() => {
+    if (!addModalOpen) return;
+    const q = stopName.trim();
+    if (q.length < 2) {
+      setGeoResults([]);
+      return;
+    }
+    if (selectedGeo && selectedGeo.name === q) return;
+
+    const timer = setTimeout(async () => {
+      setIsSearchingGeo(true);
+      const results = await geocodePlace(q, coords);
+      setGeoResults(results);
+      setIsSearchingGeo(false);
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [stopName, addModalOpen, coords]);
 
   const handleAddDay = () => {
     const nextDayNum = tripDays.length + 1;
@@ -38,18 +114,39 @@ export default function TripsScreen({ navigation }) {
     setActiveDay(nextDayNum);
   };
 
-  const handleAddStop = () => {
-    if (!stopName.trim()) return;
+  const handleAddStop = async () => {
+    const cleanName = stopName.trim();
+    if (!cleanName) return;
+
+    let target = selectedGeo;
+    if (!target) {
+      setIsSearchingGeo(true);
+      const results = await geocodePlace(cleanName, coords);
+      setIsSearchingGeo(false);
+      if (results.length > 0) {
+        target = results[0];
+      }
+    }
+
+    if (!target || !Number.isFinite(target.lat) || !Number.isFinite(target.lng)) {
+      Alert.alert(
+        '找不到該地點座標',
+        '請輸入更完整的台灣地標或地址名稱（例如「台北101」、「台南美術館」），並點選下方搜尋結果。'
+      );
+      return;
+    }
+
     const newStop = {
       id: `st-${Date.now()}`,
-      name: stopName.trim(),
-      lat: 25.0418 + (Math.random() - 0.5) * 0.02,
-      lng: 121.535 + (Math.random() - 0.5) * 0.02,
+      name: target.name || cleanName,
+      lat: target.lat,
+      lng: target.lng,
       timeSlot: stopTime.trim() || '15:00',
-      score: '9.2',
-      tag: 'Custom Stop',
-      note: stopNote.trim() || 'Taipei Explorer',
+      score: '9.5',
+      tag: 'Geocoded Stop',
+      note: stopNote.trim() || target.address || '已定位真實座標',
     };
+
     setTripDays((prev) =>
       prev.map((d) =>
         d.day === currentDayObj.day
@@ -59,6 +156,8 @@ export default function TripsScreen({ navigation }) {
     );
     setStopName('');
     setStopNote('');
+    setSelectedGeo(null);
+    setGeoResults([]);
     setAddModalOpen(false);
   };
 
@@ -157,7 +256,9 @@ export default function TripsScreen({ navigation }) {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.stopName}>{st.name}</Text>
-                  <Text style={styles.stopTime}>{st.timeSlot}</Text>
+                  <Text style={styles.stopTime}>
+                    {st.timeSlot} · ({st.lat?.toFixed(4)}, {st.lng?.toFixed(4)})
+                  </Text>
                 </View>
                 <TouchableOpacity
                   style={styles.navMiniBtn}
@@ -182,7 +283,11 @@ export default function TripsScreen({ navigation }) {
 
         <TouchableOpacity
           style={styles.addStopBtn}
-          onPress={() => setAddModalOpen(true)}
+          onPress={() => {
+            setSelectedGeo(null);
+            setGeoResults([]);
+            setAddModalOpen(true);
+          }}
         >
           <Ionicons name="add-circle" size={18} color="#2563EB" />
           <Text style={styles.addStopText}>{t.addStopBtn}</Text>
@@ -193,12 +298,61 @@ export default function TripsScreen({ navigation }) {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>{t.tripStopModalTitle}</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder={t.tripStopNamePlaceholder}
-              value={stopName}
-              onChangeText={setStopName}
-            />
+            <View style={styles.inputWithSpinner}>
+              <TextInput
+                style={[styles.modalInput, { flex: 1 }]}
+                placeholder={t.tripStopNamePlaceholder}
+                value={stopName}
+                onChangeText={(txt) => {
+                  setStopName(txt);
+                  setSelectedGeo(null);
+                }}
+              />
+              {isSearchingGeo && (
+                <ActivityIndicator
+                  size="small"
+                  color="#2563EB"
+                  style={{ position: 'absolute', right: 12 }}
+                />
+              )}
+            </View>
+
+            {geoResults.length > 0 && (
+              <View style={styles.geoDropdown}>
+                {geoResults.map((item) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[
+                      styles.geoOption,
+                      selectedGeo?.id === item.id && styles.geoOptionActive,
+                    ]}
+                    onPress={() => {
+                      setSelectedGeo(item);
+                      setStopName(item.name);
+                      if (!stopNote.trim()) setStopNote(item.address);
+                      setGeoResults([]);
+                    }}
+                  >
+                    <Ionicons name="location" size={15} color="#2563EB" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.geoOptionTitle} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.geoOptionAddr} numberOfLines={1}>
+                        {item.address}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            {selectedGeo && (
+              <Text style={styles.coordConfirmedText}>
+                ✓ 已鎖定真實座標：{selectedGeo.lat.toFixed(5)}, {selectedGeo.lng.toFixed(5)}
+              </Text>
+            )}
+
             <TextInput
               style={styles.modalInput}
               placeholder={t.tripStopTimePlaceholder}
@@ -335,9 +489,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 22,
     padding: 20,
-    gap: 12,
+    gap: 10,
   },
   modalTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
+  inputWithSpinner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   modalInput: {
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
@@ -347,6 +505,39 @@ const styles = StyleSheet.create({
     height: 44,
     fontSize: 14,
     color: '#0F172A',
+  },
+  geoDropdown: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  geoOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  geoOptionActive: {
+    backgroundColor: '#EFF6FF',
+  },
+  geoOptionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  geoOptionAddr: {
+    fontSize: 11,
+    color: '#64748B',
+  },
+  coordConfirmedText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#16A34A',
   },
   modalBtnRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
   cancelBtn: {

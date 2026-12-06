@@ -1,784 +1,835 @@
-/**
- * MeetupsScreen.js - 同好揪團（參考 Hinge / Bumble 現代社交探索 UI，純白卡片風格）
- */
-
-import React, { useEffect, useState } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Image,
-  Modal,
   TextInput,
+  Modal,
+  Alert,
+  ActivityIndicator,
+  KeyboardAvoidingView,
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
+import MeetupService from '../services/MeetupService';
+import useUserLocation from '../hooks/useUserLocation';
+import { useAppStore, DEMO_TAIPEI_STATION } from '../store/appStore';
 
-const INITIAL_MEETUPS = [
-  {
-    id: 'm-1',
-    hostName: '林子晴 · 22',
-    hostBadge: '臺大外文 · 咖啡控',
-    avatarInitial: '晴',
-    avatarBg: '#FEF3C7',
-    avatarColor: '#B45309',
-    title: '大稻埕老宅手沖咖啡＋碼頭看夕陽微旅行',
-    category: '咖啡探店',
-    dateLabel: '本週六 15:30',
-    location: '大稻埕迪化街 · 永樂市場集合',
-    lat: 25.0558,
-    lng: 121.5096,
-    spotsLeft: 2,
-    totalSpots: 4,
-    coverImage: 'https://images.unsplash.com/photo-1524661135-423995f22d0b?w=800',
-    promptQuestion: '這趟微旅行最期待的瞬間',
-    promptAnswer: '想找喜歡拍照跟聊設計的朋友，一起在百年街屋喝完手沖後走到碼頭吹風看夕陽！',
-    interests: ['手沖咖啡', '底片攝影', '老街散步'],
-    joined: false,
-  },
-  {
-    id: 'm-2',
-    hostName: '陳柏宇 · 23',
-    hostBadge: '政大資科 · 美食地圖',
-    avatarInitial: '宇',
-    avatarBg: '#DBEAFE',
-    avatarColor: '#1D4ED8',
-    title: '寧夏夜市米其林必比登小吃接力團',
-    category: '夜市美食',
-    dateLabel: '本週日 18:30',
-    location: '捷運雙連站 1 號出口集合',
-    lat: 25.0559,
-    lng: 121.5153,
-    spotsLeft: 3,
-    totalSpots: 5,
-    coverImage: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=800',
-    promptQuestion: '我的理想旅伴條件',
-    promptAnswer: '戰力不用很強沒關係，大家每攤分食一點就可以一次吃到蚵仔煎、芋餅跟雞肉飯！',
-    interests: ['在地小吃', '桌遊交流', '夜間散步'],
-    joined: false,
-  },
-  {
-    id: 'm-3',
-    hostName: '張語柔 · 21',
-    hostBadge: '師大設計 · 看展同好',
-    avatarInitial: '柔',
-    avatarBg: '#FCE7F3',
-    avatarColor: '#BE185D',
-    title: '華山 1914 週末插畫特展＋草地野餐局',
-    category: '藝文看展',
-    dateLabel: '下週三 14:00',
-    location: '華山文創園區紅磚六合院前',
-    lat: 25.0441,
-    lng: 121.5294,
-    spotsLeft: 1,
-    totalSpots: 3,
-    coverImage: 'https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=800',
-    promptQuestion: '看完展之後的隱藏行程',
-    promptAnswer: '逛完展覽如果天氣好，我們可以去旁邊買肉桂捲坐在大草地上聊天認識新朋友。',
-    interests: ['插畫設計', '獨立音樂', '甜點探索'],
-    joined: false,
-  },
+const BACKEND_BASE_URL = 'https://tpdgt.onrender.com';
+
+// 大台北常見集合地標內建快取（保證零網路延遲、Render 休眠或未更新時也能秒出下拉選單）
+const TAIPEI_PRESET_PLACES = [
+  { id: 'preset-101', name: '台北101', fullAddress: '台北101 · 臺北市信義區信義路五段7號', lat: 25.033964, lng: 121.564468 },
+  { id: 'preset-tps', name: '台北車站', fullAddress: '台北車站 · 臺北市中正區北平西路3號', lat: 25.04776, lng: 121.517055 },
+  { id: 'preset-huashan', name: '華山1914文化創意產業園區', fullAddress: '華山1914文創園區 · 臺北市中正區八德路一段1號', lat: 25.04413, lng: 121.529384 },
+  { id: 'preset-songshan', name: '松山文創園區', fullAddress: '松山文創園區 · 臺北市信義區光復南路133號', lat: 25.043934, lng: 121.560586 },
+  { id: 'preset-ximen', name: '西門町 / 捷運西門站', fullAddress: '捷運西門站 · 臺北市萬華區寶慶路32-1號', lat: 25.04209, lng: 121.508103 },
+  { id: 'preset-gongguan', name: '公館商圈 / 捷運公館站', fullAddress: '捷運公館站 · 臺北市中正區羅斯福路四段64-1號', lat: 25.014908, lng: 121.534216 },
+  { id: 'preset-zhongshan', name: '捷運中山站 / 心中山線形公園', fullAddress: '捷運中山站 · 臺北市大同區南京西路16號', lat: 25.052685, lng: 121.520392 },
+  { id: 'preset-xinyi', name: '信義威秀影城', fullAddress: '信義威秀影城 · 臺北市信義區松壽路20號', lat: 25.035568, lng: 121.566927 },
+  { id: 'preset-daan', name: '大安森林公園', fullAddress: '大安森林公園 · 臺北市大安區新生南路二段1號', lat: 25.029659, lng: 121.536287 },
+  { id: 'preset-shilin', name: '士林夜市 / 捷運劍潭站', fullAddress: '士林夜市 · 臺北市士林區基河路101號', lat: 25.087925, lng: 121.524148 },
+  { id: 'preset-raohe', name: '饒河街觀光夜市', fullAddress: '饒河街觀光夜市 · 臺北市松山區饒河街', lat: 25.050926, lng: 121.577531 },
+  { id: 'preset-tamsui', name: '淡水老街 / 捷運淡水站', fullAddress: '淡水老街 · 新北市淡水區中正路', lat: 25.167818, lng: 121.445561 },
+  { id: 'preset-banqiao', name: '板橋車站 / 新板特區', fullAddress: '板橋車站 · 新北市板橋區縣民大道二段7號', lat: 25.01425, lng: 121.46373 },
+  { id: 'preset-xindian', name: '碧潭風景區 / 捷運新店站', fullAddress: '碧潭風景區 · 新北市新店區北宜路一段', lat: 24.957853, lng: 121.537625 },
+  { id: 'preset-xiangshan', name: '象山親山步道', fullAddress: '象山步道口 · 臺北市信義區信義路五段150巷', lat: 25.02736, lng: 121.57078 },
+  { id: 'preset-miramar', name: '美麗華百樂園', fullAddress: '美麗華百樂園 · 臺北市中山區敬業三路20號', lat: 25.083596, lng: 121.557536 },
 ];
 
-const FILTER_TABS = ['全部', '咖啡探店', '夜市美食', '藝文看展', '歷史散步'];
+function calcDistanceKm(lat1, lon1, lat2, lon2) {
+  if (!Number.isFinite(lat1) || !Number.isFinite(lon1) || !Number.isFinite(lat2) || !Number.isFinite(lon2)) {
+    return null;
+  }
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
-export default function MeetupsScreen({ navigation, route }) {
-  const [meetups, setMeetups] = useState(INITIAL_MEETUPS);
-  const [topTab, setTopTab] = useState('discover'); // 'discover' | 'mine'
-  const [selectedFilter, setSelectedFilter] = useState('全部');
+function parseStartsAtISO(inputText) {
+  const now = new Date();
+  const minValid = new Date(now.getTime() + 45 * 60 * 1000);
+  const raw = String(inputText || '').trim();
 
-  // Hinge / Bumble 風格「破冰回應並申請 +1」彈窗
-  const [replyTarget, setReplyTarget] = useState(null);
-  const [icebreakerMsg, setIcebreakerMsg] = useState('');
+  const timeMatch = raw.match(/(\d{1,2})\s*[:：]\s*(\d{2})/);
+  if (timeMatch) {
+    const hh = Math.min(23, Math.max(0, parseInt(timeMatch[1], 10)));
+    const mm = Math.min(59, Math.max(0, parseInt(timeMatch[2], 10)));
+    const candidate = new Date(now);
+    if (raw.includes('明')) {
+      candidate.setDate(candidate.getDate() + 1);
+    }
+    candidate.setHours(hh, mm, 0, 0);
+    if (candidate.getTime() < now.getTime() + 35 * 60 * 1000) {
+      candidate.setDate(candidate.getDate() + 1);
+    }
+    return candidate.toISOString();
+  }
 
-  // 接收來自 CreateMeetupScreen 新建立的揪團
-  useEffect(() => {
-    if (route?.params?.newMeetup) {
-      const created = route.params.newMeetup;
-      setMeetups((prev) => {
-        if (prev.some((m) => m.id === created.id)) return prev;
-        return [created, ...prev];
+  const direct = new Date(raw);
+  if (!Number.isNaN(direct.getTime()) && direct.getTime() >= now.getTime() + 35 * 60 * 1000) {
+    return direct.toISOString();
+  }
+
+  return new Date(Math.max(minValid.getTime(), now.getTime() + 2 * 3600 * 1000)).toISOString();
+}
+
+function formatDisplayTime(item) {
+  if (item.starts_at) {
+    const d = new Date(item.starts_at);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleString('zh-TW', {
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
       });
-      setTopTab('mine');
     }
-  }, [route?.params?.newMeetup]);
+  }
+  return item.time || '近期舉辦';
+}
 
-  const visibleList = meetups.filter((m) => {
-    if (topTab === 'mine' && !m.joined) return false;
-    if (selectedFilter !== '全部' && m.category !== selectedFilter) return false;
-    return true;
+function matchLocalPresets(query) {
+  const q = String(query || '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!q) return [];
+  return TAIPEI_PRESET_PLACES.filter((p) => {
+    const n = p.name.toLowerCase().replace(/\s+/g, '');
+    const a = p.fullAddress.toLowerCase().replace(/\s+/g, '');
+    return n.includes(q) || a.includes(q);
   });
+}
 
-  const confirmJoinWithIcebreaker = () => {
-    if (!replyTarget) return;
-    setMeetups((prev) =>
-      prev.map((m) =>
-        m.id === replyTarget.id
-          ? {
-              ...m,
-              joined: true,
-              spotsLeft: Math.max(0, m.spotsLeft - 1),
-              myNote: icebreakerMsg.trim() || '你好！我想一起參加這趟微旅行 👋',
-            }
-          : m
-      )
-    );
-    setReplyTarget(null);
-    setIcebreakerMsg('');
-  };
+// 三層保底台灣地址搜尋：內建快取 + Render /api/geocode + OpenStreetMap Nominatim 直連
+async function geocodeTaiwanPlace(query, proximityCoords) {
+  const q = String(query || '').trim();
+  if (!q) return [];
 
-  const cancelJoin = (id) => {
-    setMeetups((prev) =>
-      prev.map((m) =>
-        m.id === id
-          ? { ...m, joined: false, spotsLeft: m.spotsLeft + 1 }
-          : m
-      )
-    );
-  };
+  const presetHits = matchLocalPresets(q);
 
-  const goBack = () => {
-    if (navigation.canGoBack()) {
-      navigation.goBack();
-    } else {
-      navigation.navigate('Home');
+  // 1. 嘗試呼叫後端 /api/geocode（設 3.5 秒超時避免卡住）
+  try {
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), 3500);
+    const url =
+      `${BACKEND_BASE_URL}/api/geocode?q=${encodeURIComponent(q)}` +
+      `&lat=${proximityCoords.latitude}&lng=${proximityCoords.longitude}`;
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(tid);
+    if (res.ok) {
+      const json = await res.json();
+      const list = Array.isArray(json?.data) ? json.data : [];
+      if (list.length > 0) {
+        const remote = list
+          .map((item, idx) => ({
+            id: `be-${item.id || idx}`,
+            name: item.name || q,
+            fullAddress: item.fullAddress || item.name || q,
+            lat: Number(item.lat),
+            lng: Number(item.lng),
+          }))
+          .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng));
+        const seen = new Set(presetHits.map((x) => x.name));
+        return [...presetHits, ...remote.filter((x) => !seen.has(x.name))].slice(0, 6);
+      }
     }
+  } catch (_) {}
+
+  // 2. 直連 OpenStreetMap Nominatim（無需後端也能查全台灣任何路名、店家、捷運站）
+  try {
+    const nomUrl =
+      `https://nominatim.openstreetmap.org/search?format=json&countrycodes=tw&accept-language=zh-TW&limit=6&q=${encodeURIComponent(q)}`;
+    const nr = await fetch(nomUrl, {
+      headers: { 'User-Agent': 'TaipeiDigitalTwinApp/1.0' },
+    });
+    if (nr.ok) {
+      const nj = await nr.json();
+      const nomList = (Array.isArray(nj) ? nj : [])
+        .map((item, idx) => {
+          const parts = String(item.display_name || q).split(',').map((s) => s.trim());
+          return {
+            id: `nom-${item.place_id || idx}`,
+            name: parts[0] || q,
+            fullAddress: parts.slice(0, 3).join(' · '),
+            lat: Number(item.lat),
+            lng: Number(item.lon),
+          };
+        })
+        .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng));
+      const seen = new Set(presetHits.map((x) => x.name));
+      return [...presetHits, ...nomList.filter((x) => !seen.has(x.name))].slice(0, 6);
+    }
+  } catch (_) {}
+
+  return presetHits;
+}
+
+export default function MeetupsScreen({ navigation }) {
+  const { coords, label: placeLabel, isDemo } = useUserLocation();
+  const { userProfile } = useAppStore();
+
+  const safeCoords = useMemo(() => {
+    if (coords && Number.isFinite(coords.latitude) && Number.isFinite(coords.longitude)) {
+      return { latitude: coords.latitude, longitude: coords.longitude };
+    }
+    return {
+      latitude: DEMO_TAIPEI_STATION.latitude,
+      longitude: DEMO_TAIPEI_STATION.longitude,
+    };
+  }, [coords]);
+
+  const [approvedMeetups, setApprovedMeetups] = useState([]);
+  const [myMeetups, setMyMeetups] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState('approved');
+  const [modalVisible, setModalVisible] = useState(false);
+
+  const [title, setTitle] = useState('');
+  const [locationQuery, setLocationQuery] = useState('');
+  const [selectedPlace, setSelectedPlace] = useState(null);
+  const [placeSuggestions, setPlaceSuggestions] = useState([]);
+  const [searchingPlace, setSearchingPlace] = useState(false);
+
+  const [timeText, setTimeText] = useState('今晚 19:30');
+  const [maxPeople, setMaxPeople] = useState('4');
+  const [description, setDescription] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadMeetups = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [publicList, mineList] = await Promise.all([
+        MeetupService.list().catch(() => []),
+        MeetupService.mine().catch(() => []),
+      ]);
+      setApprovedMeetups(Array.isArray(publicList) ? publicList : []);
+      setMyMeetups(Array.isArray(mineList) ? mineList : []);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadMeetups();
+    }, [loadMeetups])
+  );
+
+  // 輸入地點立刻顯示內建地標 + 非同步補全全台地址
+  useEffect(() => {
+    const q = locationQuery.trim();
+    if (!modalVisible || !q) {
+      setPlaceSuggestions([]);
+      return;
+    }
+    if (selectedPlace && (q === selectedPlace.name || q === selectedPlace.fullAddress)) {
+      setPlaceSuggestions([]);
+      return;
+    }
+
+    // 立即先顯示本地匹配的熱門地標（零延遲彈出下拉選單）
+    const instantHits = matchLocalPresets(q);
+    if (instantHits.length > 0) {
+      setPlaceSuggestions(instantHits);
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setSearchingPlace(true);
+      try {
+        const list = await geocodeTaiwanPlace(q, safeCoords);
+        if (!cancelled) {
+          setPlaceSuggestions(list);
+        }
+      } catch (_) {
+      } finally {
+        if (!cancelled) setSearchingPlace(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [locationQuery, selectedPlace, modalVisible, safeCoords]);
+
+  const enrichItem = useCallback(
+    (item) => {
+      const mLat = Number(item.lat ?? safeCoords.latitude);
+      const mLng = Number(item.lng ?? safeCoords.longitude);
+      const dist = calcDistanceKm(safeCoords.latitude, safeCoords.longitude, mLat, mLng);
+      return {
+        ...item,
+        lat: mLat,
+        lng: mLng,
+        location_name: item.location || item.location_name || '台北集合點',
+        time: formatDisplayTime(item),
+        status: item.status || 'approved',
+        distanceLabel: dist != null ? `${dist.toFixed(1)} km` : '附近',
+      };
+    },
+    [safeCoords.latitude, safeCoords.longitude]
+  );
+
+  const enrichedApproved = useMemo(
+    () => approvedMeetups.map(enrichItem),
+    [approvedMeetups, enrichItem]
+  );
+
+  const pendingList = useMemo(
+    () => myMeetups.filter((m) => m.status === 'pending').map(enrichItem),
+    [myMeetups, enrichItem]
+  );
+
+  const displayedList = activeTab === 'pending' ? pendingList : enrichedApproved;
+
+  const handleCreateMeetup = async () => {
+    if (title.trim().length < 3) {
+      Alert.alert('活動名稱太短', '請輸入至少 3 個字，例如：台北101美食聚會');
+      return;
+    }
+
+    const rawLoc = locationQuery.trim();
+    if (!rawLoc) {
+      Alert.alert('請輸入集合地點', '請在集合地點搜尋列輸入地標或地址並點選正確位置');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      let targetPlace = selectedPlace;
+
+      if (!targetPlace) {
+        const matches = await geocodeTaiwanPlace(rawLoc, safeCoords);
+        if (matches.length > 0) {
+          targetPlace = matches[0];
+        } else {
+          setSubmitting(false);
+          Alert.alert('找不到此地址', '請在集合地點下拉選單中點選一個有效的台灣地標或地址');
+          return;
+        }
+      }
+
+      const parsedMax = Math.min(50, Math.max(2, parseInt(maxPeople, 10) || 4));
+      const startsAtISO = parseStartsAtISO(timeText);
+
+      await MeetupService.create({
+        title: title.trim(),
+        description: description.trim() || '歡迎一起輕鬆交流認識新朋友！',
+        location: targetPlace.fullAddress || targetPlace.name,
+        host_name: (userProfile?.name || '探索玩家').trim().slice(0, 30),
+        lat: targetPlace.lat,
+        lng: targetPlace.lng,
+        starts_at: startsAtISO,
+        max_people: parsedMax,
+        tags: ['meetup'],
+      });
+
+      setTitle('');
+      setLocationQuery('');
+      setSelectedPlace(null);
+      setPlaceSuggestions([]);
+      setDescription('');
+      setModalVisible(false);
+      setActiveTab('pending');
+      await loadMeetups();
+
+      Alert.alert(
+        '活動已送出至後台審核',
+        `集合地點已綁定「${targetPlace.name}」（${targetPlace.lat.toFixed(4)}, ${targetPlace.lng.toFixed(4)}），管理員核准後將自動顯示於目標地標上！`
+      );
+    } catch (err) {
+      Alert.alert('送出失敗', err?.message || '請確認網路連線或欄位格式後再試一次');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelPending = async (item) => {
+    try {
+      await MeetupService.cancel(item.id);
+      await loadMeetups();
+      Alert.alert('已取消', `已撤回「${item.title}」的審核申請`);
+    } catch (err) {
+      Alert.alert('操作失敗', err?.message || '無法取消此活動');
+    }
+  };
+
+  const handleJoinMeetup = async (item) => {
+    try {
+      await MeetupService.join(item.id, (userProfile?.name || '探索玩家').trim().slice(0, 30));
+      await loadMeetups();
+      Alert.alert('報名成功', `已加入「${item.title}」，可點擊導航前往集合地點！`);
+    } catch (err) {
+      Alert.alert('無法報名', err?.message || '此活動可能已額滿或已開始');
+    }
+  };
+
+  const handleNavigateToMeetup = (item) => {
+    navigation.navigate('MainExplore', {
+      navigateSpot: {
+        title: `👥 ${item.title}`,
+        lat: Number(item.lat || safeCoords.latitude),
+        lng: Number(item.lng || safeCoords.longitude),
+        category: 'event',
+      },
+    });
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      {/* 頂部導覽列（Hinge 風格大標題 + 發起按鈕） */}
+    <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.circleBtn} onPress={goBack}>
-          <Ionicons name="chevron-back" size={22} color="#0F172A" />
-        </TouchableOpacity>
-
-        <Text style={styles.headerTitle}>同好揪團</Text>
-
         <TouchableOpacity
-          style={styles.createPillBtn}
-          onPress={() => navigation.navigate('CreateMeetup')}
+          style={styles.iconBtn}
+          onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Home'))}
         >
-          <Ionicons name="add" size={18} color="#0F172A" />
-          <Text style={styles.createPillText}>發起</Text>
+          <Ionicons name="chevron-back" size={20} color="#0F172A" />
+        </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle}>社群揪團 Meetup</Text>
+          <Text style={styles.headerSub}>
+            目前基準：{isDemo ? 'DEMO · 台北車站' : placeLabel || '即時定位'}
+          </Text>
+        </View>
+        <TouchableOpacity style={styles.createBtn} onPress={() => setModalVisible(true)}>
+          <Ionicons name="add" size={18} color="#FFFFFF" />
+          <Text style={styles.createBtnText}>發起揪團</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Bumble 風格頂部分段切換：探索同好 / 我的報名 */}
-      <View style={styles.segmentWrap}>
+      <View style={styles.tabRow}>
         <TouchableOpacity
-          style={[styles.segmentBtn, topTab === 'discover' && styles.segmentBtnActive]}
-          onPress={() => setTopTab('discover')}
+          style={[styles.tabChip, activeTab === 'approved' && styles.tabChipActive]}
+          onPress={() => setActiveTab('approved')}
         >
-          <Text
-            style={[
-              styles.segmentText,
-              topTab === 'discover' && styles.segmentTextActive,
-            ]}
-          >
-            探索同好局
+          <Text style={[styles.tabText, activeTab === 'approved' && styles.tabTextActive]}>
+            已上架活動（同步地圖）
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.segmentBtn, topTab === 'mine' && styles.segmentBtnActive]}
-          onPress={() => setTopTab('mine')}
+          style={[styles.tabChip, activeTab === 'pending' && styles.tabChipActive]}
+          onPress={() => setActiveTab('pending')}
         >
-          <Text
-            style={[
-              styles.segmentText,
-              topTab === 'mine' && styles.segmentTextActive,
-            ]}
-          >
-            已加入行程 ({meetups.filter((m) => m.joined).length})
+          <Text style={[styles.tabText, activeTab === 'pending' && styles.tabTextActive]}>
+            待後台審核 ({pendingList.length})
           </Text>
         </TouchableOpacity>
       </View>
 
-      {/* 主題標籤過濾列 */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.filterScroll}
-        contentContainerStyle={styles.filterRow}
-      >
-        {FILTER_TABS.map((tab) => {
-          const active = selectedFilter === tab;
-          return (
-            <TouchableOpacity
-              key={tab}
-              style={[styles.filterChip, active && styles.filterChipActive]}
-              onPress={() => setSelectedFilter(tab)}
-            >
-              <Text
-                style={[
-                  styles.filterChipText,
-                  active && styles.filterChipTextActive,
-                ]}
-              >
-                {tab}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
-
-      {/* Hinge / Bumble 垂直圖文故事卡片流 */}
-      <ScrollView
-        style={styles.feedScroll}
-        contentContainerStyle={styles.feedContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {visibleList.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <Ionicons name="people-outline" size={40} color="#94A3B8" />
-            <Text style={styles.emptyTitle}>目前沒有符合條件的同好局</Text>
-            <Text style={styles.emptySub}>點擊右上角「＋ 發起」成為第一位揪團主吧！</Text>
-          </View>
-        ) : (
-          visibleList.map((item) => (
-            <View key={item.id} style={styles.profileCard}>
-              {/* 1. 發起人身份列 */}
-              <View style={styles.hostRow}>
-                <View style={[styles.hostAvatar, { backgroundColor: item.avatarBg }]}>
-                  <Text style={[styles.hostAvatarText, { color: item.avatarColor }]}>
-                    {item.avatarInitial}
+      {loading ? (
+        <View style={styles.centerBox}>
+          <ActivityIndicator size="large" color="#2563EB" />
+        </View>
+      ) : displayedList.length === 0 ? (
+        <View style={styles.centerBox}>
+          <Ionicons name="people-outline" size={44} color="#94A3B8" />
+          <Text style={styles.emptyTitle}>
+            {activeTab === 'pending' ? '目前沒有待審核的揪團' : '目前尚無已上架的揪團活動'}
+          </Text>
+          <Text style={styles.emptySub}>點擊右上角「發起揪團」並搜尋集合地點即可建立活動</Text>
+        </View>
+      ) : (
+        <ScrollView contentContainerStyle={styles.listContent}>
+          {displayedList.map((item) => (
+            <View key={item.id} style={styles.card}>
+              <View style={styles.cardTopRow}>
+                <View style={styles.statusBadge}>
+                  <Text style={styles.statusBadgeText}>
+                    {item.status === 'pending' ? '⏳ 已送出 · 等待後台管理員審核' : '已核准 · 地圖公開中'}
                   </Text>
                 </View>
-                <View style={{ flex: 1 }}>
-                  <View style={styles.hostNameRow}>
-                    <Text style={styles.hostName}>{item.hostName}</Text>
-                    <Ionicons name="checkmark-circle" size={15} color="#2563EB" />
-                  </View>
-                  <Text style={styles.hostBadge}>{item.hostBadge}</Text>
+                <Text style={styles.distanceText}>距您 {item.distanceLabel}</Text>
+              </View>
+
+              <Text style={styles.cardTitle}>{item.title}</Text>
+              <Text style={styles.cardDesc}>{item.description}</Text>
+
+              <View style={styles.metaList}>
+                <View style={styles.metaItem}>
+                  <Ionicons name="location-outline" size={14} color="#2563EB" />
+                  <Text style={styles.metaText}>{item.location_name}</Text>
                 </View>
-                <View style={styles.spotsBadge}>
-                  <Text style={styles.spotsBadgeText}>
-                    {item.spotsLeft > 0 ? `缺 ${item.spotsLeft} 人` : '已滿團'}
+                <View style={styles.metaItem}>
+                  <Ionicons name="time-outline" size={14} color="#2563EB" />
+                  <Text style={styles.metaText}>{item.time}</Text>
+                </View>
+                <View style={styles.metaItem}>
+                  <Ionicons name="people-outline" size={14} color="#2563EB" />
+                  <Text style={styles.metaText}>
+                    {item.member_count || 1} / {item.max_people || 6} 人 · 主揪 {item.host_name || '玩家'}
                   </Text>
                 </View>
               </View>
 
-              {/* 2. 大圖故事封面 + 活動時間地點疊加標籤 */}
-              <View style={styles.coverWrap}>
-                <Image source={{ uri: item.coverImage }} style={styles.coverImage} />
-                <View style={styles.coverOverlay}>
-                  <View style={styles.timePill}>
-                    <Ionicons name="time-outline" size={13} color="#0F172A" />
-                    <Text style={styles.timePillText}>{item.dateLabel}</Text>
-                  </View>
-                </View>
-              </View>
-
-              {/* 3. 活動主標題與集合地點 */}
-              <Text style={styles.meetupTitle}>{item.title}</Text>
-              <TouchableOpacity
-                style={styles.locationLinkRow}
-                onPress={() =>
-                  navigation.navigate('MainExplore', {
-                    focus: { lat: item.lat, lng: item.lng, ts: Date.now() },
-                  })
-                }
-              >
-                <Ionicons name="location-outline" size={15} color="#2563EB" />
-                <Text style={styles.locationLinkText}>{item.location}</Text>
-                <Text style={styles.viewMapTag}>看地圖 ↗</Text>
-              </TouchableOpacity>
-
-              {/* 4. Hinge 招牌破冰問答框 (Prompt Card) */}
-              <View style={styles.promptBox}>
-                <Text style={styles.promptQuestion}>{item.promptQuestion}</Text>
-                <Text style={styles.promptAnswer}>「{item.promptAnswer}」</Text>
-              </View>
-
-              {/* 5. 興趣標籤列 */}
-              <View style={styles.interestRow}>
-                {(item.interests || []).map((tag, idx) => (
-                  <View key={idx} style={styles.interestPill}>
-                    <Text style={styles.interestText}>#{tag}</Text>
-                  </View>
-                ))}
-              </View>
-
-              {/* 6. Bumble 亮黃行動按鈕：破冰並加入同行 */}
-              {item.joined ? (
-                <View style={styles.joinedBar}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.joinedStatus}>✓ 已送出同行申請</Text>
-                    {!!item.myNote && (
-                      <Text style={styles.joinedNote} numberOfLines={1}>
-                        留言：{item.myNote}
-                      </Text>
-                    )}
-                  </View>
+              <View style={styles.actionRow}>
+                {item.status === 'pending' ? (
                   <TouchableOpacity
-                    style={styles.cancelJoinBtn}
-                    onPress={() => cancelJoin(item.id)}
+                    style={styles.joinBtn}
+                    onPress={() => handleCancelPending(item)}
                   >
-                    <Text style={styles.cancelJoinText}>取消</Text>
+                    <Ionicons name="close-circle-outline" size={16} color="#DC2626" />
+                    <Text style={[styles.joinBtnText, { color: '#DC2626' }]}>撤回審核申請</Text>
                   </TouchableOpacity>
-                </View>
-              ) : (
-                <TouchableOpacity
-                  style={styles.bumbleActionBtn}
-                  activeOpacity={0.85}
-                  disabled={item.spotsLeft === 0}
-                  onPress={() => {
-                    setReplyTarget(item);
-                    setIcebreakerMsg('');
-                  }}
-                >
-                  <Ionicons name="chatbubble-ellipses" size={17} color="#0F172A" />
-                  <Text style={styles.bumbleActionText}>
-                    回覆破冰話題並「+1」同行
-                  </Text>
-                </TouchableOpacity>
-              )}
+                ) : (
+                  <>
+                    <TouchableOpacity
+                      style={styles.joinBtn}
+                      onPress={() => handleJoinMeetup(item)}
+                      disabled={item.joined || item.is_host}
+                    >
+                      <Ionicons name="hand-right-outline" size={15} color="#2563EB" />
+                      <Text style={styles.joinBtnText}>
+                        {item.is_host ? '我是主揪' : item.joined ? '已報名參加' : '報名參加'}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.navBtn}
+                      onPress={() => handleNavigateToMeetup(item)}
+                    >
+                      <Ionicons name="navigate" size={14} color="#FFFFFF" />
+                      <Text style={styles.navBtnText}>地圖導航前往</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+              </View>
             </View>
-          ))
-        )}
-      </ScrollView>
+          ))}
+        </ScrollView>
+      )}
 
-      {/* Hinge 風格破冰回覆確認彈窗 */}
-      <Modal
-        visible={!!replyTarget}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setReplyTarget(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          {replyTarget && (
-            <View style={styles.modalCard}>
-              <Text style={styles.modalSub}>回覆 {replyTarget.hostName} 的揪團話題</Text>
-              <Text style={styles.modalPrompt}>「{replyTarget.promptAnswer}」</Text>
+      <Modal visible={modalVisible} animationType="slide" transparent>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>發起線下揪團 Meetup</Text>
+              <TouchableOpacity onPress={() => setModalVisible(false)}>
+                <Ionicons name="close" size={22} color="#64748B" />
+              </TouchableOpacity>
+            </View>
 
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <Text style={styles.inputLabel}>活動主題 *</Text>
               <TextInput
-                style={styles.modalInput}
-                placeholder="打個招呼，例如：我也超愛手沖咖啡，想一起去！"
-                placeholderTextColor="#94A3B8"
-                value={icebreakerMsg}
-                onChangeText={setIcebreakerMsg}
-                multiline
+                style={styles.input}
+                placeholder="例如：台北101美食聚會 / 華山咖啡語言交換"
+                value={title}
+                onChangeText={setTitle}
               />
 
-              <View style={styles.modalActions}>
-                <TouchableOpacity
-                  style={styles.modalCancelBtn}
-                  onPress={() => setReplyTarget(null)}
-                >
-                  <Text style={styles.modalCancelText}>再看看</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.modalConfirmBtn}
-                  onPress={confirmJoinWithIcebreaker}
-                >
-                  <Text style={styles.modalConfirmText}>送出並 +1 加入</Text>
-                </TouchableOpacity>
+              <Text style={styles.inputLabel}>集合地點 *（輸入關鍵字選擇正確地址）</Text>
+              <View style={styles.searchBoxWrap}>
+                <Ionicons name="search" size={16} color="#64748B" />
+                <TextInput
+                  style={styles.searchBoxInput}
+                  placeholder="搜尋地標或地址，例如：台北101、華山文創..."
+                  value={locationQuery}
+                  onChangeText={(txt) => {
+                    setLocationQuery(txt);
+                    setSelectedPlace(null);
+                  }}
+                />
+                {searchingPlace && <ActivityIndicator size="small" color="#2563EB" />}
+                {locationQuery.length > 0 && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setLocationQuery('');
+                      setSelectedPlace(null);
+                      setPlaceSuggestions([]);
+                    }}
+                  >
+                    <Ionicons name="close-circle" size={16} color="#94A3B8" />
+                  </TouchableOpacity>
+                )}
               </View>
-            </View>
-          )}
-        </View>
+
+              {selectedPlace && (
+                <Text style={styles.lockedCoordText}>
+                  ✅ 已鎖定座標（{selectedPlace.lat.toFixed(4)}, {selectedPlace.lng.toFixed(4)}）：{selectedPlace.fullAddress}
+                </Text>
+              )}
+
+              {placeSuggestions.length > 0 && (
+                <View style={styles.suggestionBox}>
+                  {placeSuggestions.map((sug) => (
+                    <TouchableOpacity
+                      key={sug.id}
+                      style={styles.suggestionRow}
+                      onPress={() => {
+                        setSelectedPlace(sug);
+                        setLocationQuery(sug.fullAddress || sug.name);
+                        setPlaceSuggestions([]);
+                      }}
+                    >
+                      <Ionicons name="location" size={16} color="#2563EB" />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.suggestionName} numberOfLines={1}>
+                          {sug.name}
+                        </Text>
+                        <Text style={styles.suggestionAddr} numberOfLines={1}>
+                          {sug.fullAddress}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.inputLabel}>活動時間（需距今 30 分鐘後）</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={timeText}
+                    onChangeText={setTimeText}
+                  />
+                </View>
+                <View style={{ width: 96 }}>
+                  <Text style={styles.inputLabel}>人數上限</Text>
+                  <TextInput
+                    style={styles.input}
+                    keyboardType="number-pad"
+                    value={maxPeople}
+                    onChangeText={setMaxPeople}
+                  />
+                </View>
+              </View>
+
+              <Text style={styles.inputLabel}>活動簡介</Text>
+              <TextInput
+                style={[styles.input, { height: 74, textAlignVertical: 'top' }]}
+                multiline
+                placeholder="簡單說明聚會內容、語言或注意事項..."
+                value={description}
+                onChangeText={setDescription}
+              />
+
+              <TouchableOpacity
+                style={styles.submitBtn}
+                onPress={handleCreateMeetup}
+                disabled={submitting}
+              >
+                <Text style={styles.submitBtnText}>
+                  {submitting ? '送出中...' : '送出審核（核准後顯示於地圖）'}
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#F5F7FA',
-  },
+  container: { flex: 1, backgroundColor: '#F8FAFC' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-  },
-  circleBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    gap: 10,
+  },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  createPillBtn: {
+  headerTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
+  headerSub: { fontSize: 11.5, color: '#64748B', marginTop: 1 },
+  createBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#FACC15',
-    paddingHorizontal: 14,
-    height: 38,
-    borderRadius: 19,
-  },
-  createPillText: {
-    fontSize: 13.5,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-
-  segmentWrap: {
-    flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
-    borderRadius: 16,
-    padding: 4,
-    marginHorizontal: 18,
-    marginBottom: 10,
-  },
-  segmentBtn: {
-    flex: 1,
+    backgroundColor: '#0F172A',
+    paddingHorizontal: 13,
     paddingVertical: 8,
-    borderRadius: 12,
-    alignItems: 'center',
+    borderRadius: 16,
   },
-  segmentBtnActive: {
-    backgroundColor: '#FFFFFF',
-  },
-  segmentText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  segmentTextActive: {
-    color: '#0F172A',
-    fontWeight: '800',
-  },
-
-  filterScroll: {
-    flexGrow: 0,
-    marginBottom: 8,
-  },
-  filterRow: {
-    paddingHorizontal: 18,
+  createBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
+  tabRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     gap: 8,
   },
-  filterChip: {
+  tabChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 14,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 16,
   },
-  filterChipActive: {
-    backgroundColor: '#0F172A',
-    borderColor: '#0F172A',
-  },
-  filterChipText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#475569',
-  },
-  filterChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-
-  feedScroll: {
-    flex: 1,
-  },
-  feedContent: {
-    paddingHorizontal: 18,
-    paddingTop: 6,
-    paddingBottom: 40,
-    gap: 16,
-  },
-  emptyBox: {
-    alignItems: 'center',
-    paddingVertical: 60,
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginTop: 12,
-  },
-  emptySub: {
-    fontSize: 13,
-    color: '#64748B',
-    marginTop: 4,
-  },
-
-  // Hinge / Bumble 個人揪團故事卡
-  profileCard: {
+  tabChipActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+  tabText: { fontSize: 12.5, fontWeight: '700', color: '#475569' },
+  tabTextActive: { color: '#FFFFFF' },
+  centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 8 },
+  emptyTitle: { fontSize: 15, fontWeight: '700', color: '#334155', marginTop: 6 },
+  emptySub: { fontSize: 12.5, color: '#64748B', textAlign: 'center' },
+  listContent: { padding: 16, gap: 12, paddingBottom: 36 },
+  card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 26,
-    padding: 18,
+    borderRadius: 20,
+    padding: 16,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 4 },
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
-    shadowRadius: 12,
+    shadowRadius: 8,
     elevation: 2,
   },
-  hostRow: {
+  cardTopRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 10,
-    marginBottom: 14,
+    marginBottom: 8,
   },
-  hostAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
+  statusBadge: {
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 8,
   },
-  hostAvatarText: {
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  hostNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  hostName: {
-    fontSize: 15.5,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  hostBadge: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 1,
-  },
-  spotsBadge: {
-    backgroundColor: '#FEF9C3',
-    borderWidth: 1,
-    borderColor: '#FDE047',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  spotsBadgeText: {
-    fontSize: 11.5,
-    fontWeight: '800',
-    color: '#854D0E',
-  },
-
-  coverWrap: {
-    position: 'relative',
-    borderRadius: 18,
-    overflow: 'hidden',
-    marginBottom: 14,
-  },
-  coverImage: {
-    width: '100%',
-    height: 175,
-    backgroundColor: '#E2E8F0',
-  },
-  coverOverlay: {
-    position: 'absolute',
-    bottom: 10,
-    left: 10,
-  },
-  timePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-  },
-  timePillText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-
-  meetupTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#0F172A',
-    lineHeight: 25,
-    marginBottom: 6,
-  },
-  locationLinkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginBottom: 14,
-  },
-  locationLinkText: {
-    fontSize: 13,
-    color: '#475569',
-    fontWeight: '600',
-  },
-  viewMapTag: {
-    fontSize: 12,
-    color: '#2563EB',
-    fontWeight: '700',
-    marginLeft: 4,
-  },
-
-  // Hinge 破冰問答框
-  promptBox: {
-    backgroundColor: '#FAF9F6',
-    borderWidth: 1,
-    borderColor: '#E7E5E4',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 12,
-  },
-  promptQuestion: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#78716C',
-    marginBottom: 4,
-  },
-  promptAnswer: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: '#1C1917',
-    lineHeight: 21,
-  },
-
-  interestRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 14,
-  },
-  interestPill: {
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-  },
-  interestText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#475569',
-  },
-
-  bumbleActionBtn: {
-    backgroundColor: '#FACC15',
-    height: 48,
-    borderRadius: 24,
+  statusBadgeText: { fontSize: 11, fontWeight: '700', color: '#059669' },
+  distanceText: { fontSize: 11.5, fontWeight: '600', color: '#64748B' },
+  cardTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A', marginBottom: 4 },
+  cardDesc: { fontSize: 13, color: '#475569', lineHeight: 18, marginBottom: 10 },
+  metaList: { gap: 5, marginBottom: 12 },
+  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  metaText: { fontSize: 12, color: '#334155', fontWeight: '600', flex: 1 },
+  actionRow: { flexDirection: 'row', gap: 10 },
+  joinBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-  },
-  bumbleActionText: {
-    fontSize: 14.5,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-
-  joinedBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 10,
+    borderRadius: 12,
     backgroundColor: '#EFF6FF',
     borderWidth: 1,
     borderColor: '#BFDBFE',
-    borderRadius: 18,
-    paddingHorizontal: 14,
+  },
+  joinBtnText: { fontSize: 13, fontWeight: '700', color: '#2563EB' },
+  navBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
     paddingVertical: 10,
-    gap: 10,
-  },
-  joinedStatus: {
-    fontSize: 13.5,
-    fontWeight: '800',
-    color: '#1D4ED8',
-  },
-  joinedNote: {
-    fontSize: 12,
-    color: '#3B82F6',
-    marginTop: 2,
-  },
-  cancelJoinBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
     borderRadius: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#0F172A',
   },
-  cancelJoinText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#64748B',
-  },
-
+  navBtnText: { fontSize: 13, fontWeight: '700', color: '#FFFFFF' },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
-    justifyContent: 'center',
-    padding: 24,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'flex-end',
   },
   modalCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 22,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    padding: 20,
+    paddingBottom: 28,
+    maxHeight: '88%',
   },
-  modalSub: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#64748B',
-    marginBottom: 6,
-  },
-  modalPrompt: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F172A',
-    backgroundColor: '#F8FAFC',
-    padding: 12,
-    borderRadius: 14,
-    marginBottom: 14,
-  },
-  modalInput: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 14,
-    padding: 12,
-    minHeight: 80,
-    fontSize: 14,
-    color: '#0F172A',
-    textAlignVertical: 'top',
-    marginBottom: 16,
-  },
-  modalActions: {
+  modalHeader: {
     flexDirection: 'row',
-    gap: 10,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
   },
-  modalCancelBtn: {
-    flex: 1,
-    height: 46,
-    borderRadius: 23,
+  modalTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
+  inputLabel: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 5, marginTop: 8 },
+  input: {
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    color: '#0F172A',
   },
-  modalCancelText: {
-    fontSize: 14,
+  searchBoxWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    gap: 6,
+  },
+  searchBoxInput: {
+    flex: 1,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    color: '#0F172A',
+  },
+  lockedCoordText: {
+    fontSize: 11.5,
     fontWeight: '700',
-    color: '#475569',
+    color: '#059669',
+    marginTop: 4,
   },
-  modalConfirmBtn: {
-    flex: 1.4,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: '#FACC15',
+  suggestionBox: {
+    marginTop: 4,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1.5,
+    borderColor: '#93C5FD',
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  suggestionRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#DBEAFE',
   },
-  modalConfirmText: {
-    fontSize: 14,
+  suggestionName: {
+    fontSize: 13.5,
     fontWeight: '800',
     color: '#0F172A',
   },
+  suggestionAddr: {
+    fontSize: 11.5,
+    color: '#475569',
+    marginTop: 1,
+  },
+  submitBtn: {
+    marginTop: 18,
+    backgroundColor: '#2563EB',
+    paddingVertical: 13,
+    borderRadius: 14,
+    alignItems: 'center',
+  },
+  submitBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
 });
