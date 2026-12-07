@@ -1,6 +1,10 @@
 /**
  * src/screens/TripsScreen.js
+<<<<<<< Updated upstream
  * 我的旅遊行程規劃（支援全介面多語系、整日地圖路線預覽、單點導航）
+=======
+ * 我的旅遊行程規劃（支援真實 Geocoding 地點搜尋取得精準座標、整日地圖路線預覽、單點導航、跳轉地圖挑選景點）
+>>>>>>> Stashed changes
  */
 
 import React, { useState } from 'react';
@@ -38,8 +42,33 @@ export default function TripsScreen({ navigation }) {
     setActiveDay(nextDayNum);
   };
 
+<<<<<<< Updated upstream
   const handleAddStop = () => {
     if (!stopName.trim()) return;
+=======
+  const handleAddStop = async () => {
+    const cleanName = stopName.trim();
+    if (!cleanName) return;
+
+    let target = selectedGeo;
+    if (!target) {
+      setIsSearchingGeo(true);
+      const results = await geocodePlace(cleanName, coords);
+      setIsSearchingGeo(false);
+      if (results.length > 0) {
+        target = results[0];
+      }
+    }
+
+    if (!target || !Number.isFinite(target.lat) || !Number.isFinite(target.lng)) {
+      Alert.alert(
+        '找不到該地點座標',
+        '請輸入更完整的台灣地標或地址名稱（例如「台北101」、「西門町」），並點選下方搜尋結果。'
+      );
+      return;
+    }
+
+>>>>>>> Stashed changes
     const newStop = {
       id: `st-${Date.now()}`,
       name: stopName.trim(),
@@ -187,6 +216,14 @@ export default function TripsScreen({ navigation }) {
           <Ionicons name="add-circle" size={18} color="#2563EB" />
           <Text style={styles.addStopText}>{t.addStopBtn}</Text>
         </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.explorePickBtn}
+          onPress={() => navigation.navigate('MainExplore', { pickForDay: currentDayObj?.day || 1 })}
+        >
+          <Ionicons name="compass-outline" size={18} color="#0F172A" />
+          <Text style={styles.explorePickText}>前往 3D 地圖探索並挑選景點加入 Day {currentDayObj?.day || 1}</Text>
+        </TouchableOpacity>
       </ScrollView>
 
       <Modal visible={addModalOpen} transparent animationType="fade">
@@ -325,6 +362,18 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   addStopText: { fontSize: 14, fontWeight: '800', color: '#2563EB' },
+  explorePickBtn: {
+    height: 46,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  explorePickText: { fontSize: 13.5, fontWeight: '700', color: '#0F172A' },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.5)',

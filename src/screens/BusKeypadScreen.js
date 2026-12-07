@@ -1,5 +1,11 @@
 /**
+<<<<<<< Updated upstream
  * BusKeypadScreen.js - 純白現代公車路線查詢（參考 Bus+ / Citymapper 設計語彙）
+=======
+ * BusKeypadScreen.js - 純白現代公車路線查詢
+ * 1. 自動依據使用者當前 GPS 抓取距離最近的上車站牌與經過路線即時到站時間（TDX）
+ * 2. 支援雙北公車路線輸入與即時搜尋建議，選定後切回 3D 地圖每 15 秒追蹤該路線全部車輛與沿線站牌
+>>>>>>> Stashed changes
  */
 
 import React, { useState } from 'react';
@@ -44,6 +50,53 @@ const NUM_ROWS = [
 export default function BusKeypadScreen({ navigation }) {
   const [city, setCity] = useState('Taipei'); // 'Taipei' | 'NewTaipei'
   const [routeText, setRouteText] = useState('');
+<<<<<<< Updated upstream
+=======
+  const [allRoutes, setAllRoutes] = useState([]);
+  const [nearbyStopInfo, setNearbyStopInfo] = useState(null);
+  const [loadingNearby, setLoadingNearby] = useState(false);
+
+  useEffect(() => {
+    BusService.getRoutes()
+      .then((res) => setAllRoutes(res.routes || []))
+      .catch(() => {});
+  }, []);
+
+  const latKey = safeCoords.latitude.toFixed(3);
+  const lngKey = safeCoords.longitude.toFixed(3);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingNearby(true);
+    BusService.getNearbyStopArrivals(city, safeCoords.latitude, safeCoords.longitude)
+      .then((info) => {
+        if (!cancelled) setNearbyStopInfo(info);
+      })
+      .catch(() => {
+        if (!cancelled) setNearbyStopInfo(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingNearby(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [city, latKey, lngKey]);
+
+  // 同時搜尋所選縣市優先、另一縣市次之，避免雙北跨區路線選錯分頁查不到
+  const matchedRoutes = useMemo(() => {
+    const q = routeText.trim().toLowerCase();
+    if (!q) return [];
+    const primary = allRoutes.filter(
+      (r) => r.city === city && r.name && r.name.toLowerCase().includes(q)
+    );
+    const secondary = allRoutes.filter(
+      (r) => r.city !== city && r.name && r.name.toLowerCase().includes(q)
+    );
+    return [...primary, ...secondary].slice(0, 8);
+  }, [allRoutes, city, routeText]);
+>>>>>>> Stashed changes
 
   const handleKeyPress = (key) => {
     if (key === '重設') {
@@ -93,7 +146,10 @@ export default function BusKeypadScreen({ navigation }) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+<<<<<<< Updated upstream
         {/* 雙北切換 Segmented Control */}
+=======
+>>>>>>> Stashed changes
         <View style={styles.segmentWrap}>
           <TouchableOpacity
             style={[styles.segmentBtn, city === 'Taipei' && styles.segmentBtnActive]}
@@ -126,13 +182,61 @@ export default function BusKeypadScreen({ navigation }) {
           </TouchableOpacity>
         </View>
 
+<<<<<<< Updated upstream
         {/* 路線顯示卡片（白底圓角輸入框） */}
+=======
+        <View style={styles.nearbyCard}>
+          <View style={styles.nearbyHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+              <Ionicons name="navigate" size={15} color="#2563EB" />
+              <Text style={styles.nearbyTitle} numberOfLines={1}>
+                {loadingNearby
+                  ? '正在搜尋最近公車站牌…'
+                  : nearbyStopInfo
+                  ? `最近站牌：${nearbyStopInfo.stopName}（步行約 ${nearbyStopInfo.distanceMeters}m）`
+                  : '附近 500m 內無該市公車站牌'}
+              </Text>
+            </View>
+            {loadingNearby && <ActivityIndicator size="small" color="#2563EB" />}
+          </View>
+
+          {nearbyStopInfo?.routes?.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.quickChipsRow}
+            >
+              {nearbyStopInfo.routes.map((rt, idx) => (
+                <TouchableOpacity
+                  key={`${rt.routeName}-${idx}`}
+                  style={styles.arrivalChip}
+                  onPress={() => {
+                    setRouteText(rt.routeName);
+                    handleSearch(rt.routeName, city);
+                  }}
+                >
+                  <Text style={styles.arrivalRoute}>{rt.routeName}</Text>
+                  <Text
+                    style={[
+                      styles.arrivalEta,
+                      rt.etaLabel === '即將進站' && { color: '#DC2626', fontWeight: '800' },
+                    ]}
+                  >
+                    {rt.etaLabel}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
+        </View>
+
+>>>>>>> Stashed changes
         <View style={styles.displayCard}>
           <View style={styles.displayLabelRow}>
             <View style={styles.cityTag}>
               <Ionicons name="bus" size={13} color="#2563EB" />
               <Text style={styles.cityTagText}>
-                {city === 'Taipei' ? '台北市' : '新北市'}
+                {city === 'Taipei' ? '台北市（自動跨區搜尋雙北）' : '新北市（自動跨區搜尋雙北）'}
               </Text>
             </View>
             {routeText.length > 0 && (
@@ -170,6 +274,7 @@ export default function BusKeypadScreen({ navigation }) {
                   handleSearch(item.name, item.city);
                 }}
               >
+<<<<<<< Updated upstream
                 <Text style={styles.quickChipName}>{item.name}</Text>
                 <Text style={styles.quickChipDesc}>{item.desc}</Text>
               </TouchableOpacity>
@@ -178,6 +283,33 @@ export default function BusKeypadScreen({ navigation }) {
         </View>
 
         {/* 現代公車專用軟鍵盤卡片 */}
+=======
+                {matchedRoutes.map((item) => (
+                  <TouchableOpacity
+                    key={`${item.city}-${item.name}`}
+                    style={styles.quickChip}
+                    onPress={() => {
+                      setRouteText(item.name);
+                      handleSearch(item.name, item.city);
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                      <Text style={styles.quickChipName}>{item.name}</Text>
+                      <Text style={styles.quickChipCity}>
+                        {item.city === 'Taipei' ? '北市' : '新北'}
+                      </Text>
+                    </View>
+                    <Text style={styles.quickChipDesc} numberOfLines={1}>
+                      {item.from && item.to ? `${item.from} ⇄ ${item.to}` : '點擊即時追蹤'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </>
+          )}
+        </View>
+
+>>>>>>> Stashed changes
         <View style={styles.keypadCard}>
           {/* 顏色路線前綴橫列 */}
           <ScrollView
@@ -385,6 +517,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 8,
+<<<<<<< Updated upstream
   },
   quickChipName: {
     fontSize: 14,
@@ -396,6 +529,21 @@ const styles = StyleSheet.create({
     color: '#64748B',
     marginTop: 2,
   },
+=======
+    maxWidth: 185,
+  },
+  quickChipName: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
+  quickChipCity: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#2563EB',
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 6,
+  },
+  quickChipDesc: { fontSize: 11, color: '#64748B', marginTop: 2 },
+>>>>>>> Stashed changes
 
   // 軟鍵盤卡片
   keypadCard: {
@@ -410,10 +558,14 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 2,
   },
+<<<<<<< Updated upstream
   prefixRow: {
     gap: 8,
     paddingBottom: 12,
   },
+=======
+  prefixRow: { gap: 8, paddingBottom: 12 },
+>>>>>>> Stashed changes
   prefixPill: {
     paddingHorizontal: 15,
     paddingVertical: 9,
@@ -421,6 +573,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+<<<<<<< Updated upstream
   prefixText: {
     fontSize: 14,
     fontWeight: '800',
@@ -433,6 +586,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
+=======
+  prefixText: { fontSize: 14, fontWeight: '800' },
+  numGrid: { gap: 8, marginBottom: 14 },
+  numRow: { flexDirection: 'row', gap: 8 },
+>>>>>>> Stashed changes
   numKey: {
     flex: 1,
     height: Platform.OS === 'android' ? 52 : 56,

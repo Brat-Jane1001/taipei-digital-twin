@@ -1,19 +1,62 @@
 /**
  * src/store/appStore.js
+<<<<<<< Updated upstream
  * 全域狀態管理（含語言安裝包、全 App 多語系字典、Siri 調校語音引擎、行程持久化）
+=======
+ * 全域狀態管理（登入使用者資料、Demo 模式、語系與語音包、KNN 偏好同步、行程規劃、導航狀態）
+>>>>>>> Stashed changes
  */
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Speech from 'expo-speech';
 
+<<<<<<< Updated upstream
 const STORAGE_KEY = '@taipei_digital_twin_state_v5';
+=======
+const STORAGE_KEY = '@taipei_digital_twin_state_v1';
+export const BACKEND_BASE_URL = 'https://tpdgt.onrender.com';
+
+export const DEMO_TAIPEI_STATION = {
+  latitude: 25.0478,
+  longitude: 121.517,
+  label: '台北車站（Demo 模式）',
+};
+>>>>>>> Stashed changes
 
 export const LANGUAGE_PACKS = [
-  { code: 'zh-TW', label: '繁體中文（台灣）', nativeName: '繁體中文', size: '內建核心包' },
-  { code: 'en-US', label: 'English (US)', nativeName: 'English', size: '18.4 MB' },
-  { code: 'ja-JP', label: '日本語（日本）', nativeName: '日本語', size: '21.2 MB' },
-  { code: 'ko-KR', label: '한국어（대한민국）', nativeName: '한국어', size: '19.6 MB' },
+  {
+    code: 'zh-TW',
+    nativeName: '繁體中文（台灣）',
+    englishName: 'Traditional Chinese',
+    region: '台灣預設語系',
+    size: '內建',
+    builtIn: true,
+  },
+  {
+    code: 'en-US',
+    nativeName: 'English (US)',
+    englishName: 'American English',
+    region: '英語介面與自然語音包',
+    size: '14.2 MB',
+    builtIn: false,
+  },
+  {
+    code: 'ja-JP',
+    nativeName: '日本語',
+    englishName: 'Japanese',
+    region: '日語介面與自然語音包',
+    size: '16.8 MB',
+    builtIn: false,
+  },
+  {
+    code: 'ko-KR',
+    nativeName: '한국어',
+    englishName: 'Korean',
+    region: '韓語介面與自然語音包',
+    size: '15.4 MB',
+    builtIn: false,
+  },
 ];
 
 export const I18N_DICT = {
@@ -22,41 +65,56 @@ export const I18N_DICT = {
     backBtn: '返回',
     cancelBtn: '取消',
     saveBtn: '儲存',
-    okBtn: '太好了',
+    okBtn: '知道了',
     navBtn: '導航',
+    addToTripBtn: '＋加入行程',
 
     // 首頁 HomeScreen
     greeting: '早安',
     explorerRole: '探索者',
+<<<<<<< Updated upstream
     cityBadge: '今日天氣生活提案 · 台北市',
+=======
+    cityBadge: '即時天氣與城市建議',
+>>>>>>> Stashed changes
     suitablePrefix: '適合活動：',
-    launchMap: '開啟 3D 城市地圖導覽',
+    launchMap: '進入 3D 城市探索地圖',
     busTitle: '公車路線',
-    busSub: '即時動態查詢與路線追蹤',
+    busSub: '即時到站與路線追蹤',
     voiceTitle: '語音導覽',
-    voiceOnSub: '點擊播報今日天氣與街區導覽',
-    voiceOffSub: '點擊開啟自動語音導覽',
+    voiceOnSub: '點擊播報今日天氣與行程',
+    voiceOffSub: '點擊開啟語音導覽',
     meetupTitle: '同好揪團',
-    meetupSub: '場微旅行開放「+1」加入',
+    meetupSub: '場在地微旅行開放加入',
     tripsTitle: '我的行程',
-    tripsSub: '個已排定站點 · 支援地圖預覽',
+    tripsSub: '個已排景點 · 路線預覽',
 
+<<<<<<< Updated upstream
     // 側邊抽屜與語言安裝包
     menuLang: '語言設置',
     menuHistory: '歷史紀錄',
     menuVolume: '音量設置',
     logout: '登出帳戶',
     installBtn: '下載安裝包',
+=======
+    menuLang: '語言包設定',
+    menuHistory: '瀏覽足跡紀錄',
+    menuVolume: '語音播報音量',
+    logout: '登出帳號',
+    installBtn: '下載語言包',
+>>>>>>> Stashed changes
     installedTag: '已安裝',
     inUseTag: '使用中',
     downloading: '下載安裝中...',
-    confirmSwitchTitle: '切換語言確認',
-    confirmInstallTitle: '安裝並切換語言',
-    confirmSwitchMsg: (name) => `確定要將整個 App 介面與語音導覽切換成「${name}」嗎？`,
+    confirmSwitchTitle: '切換顯示語言',
+    confirmInstallTitle: '下載並安裝語言包',
+    confirmSwitchMsg: (name) =>
+      `確定要將整個 App 介面與語音導覽切換為「${name}」嗎？`,
     confirmInstallMsg: (name, size) =>
-      `即將下載「${name}」語言安裝包（${size}），並將全介面與語音導覽切換成該國語言，確定繼續嗎？`,
-    confirmBtn: '確認切換',
+      `需要下載「${name}」離線語言與語音包（${size}），安裝後整個 App 介面與語音導覽將全面更新為該語言，是否繼續？`,
+    confirmBtn: '確定切換',
     confirmInstallBtn: '下載並切換',
+<<<<<<< Updated upstream
     updateDoneTitle: '語言更新完畢',
     updateDoneMsg: (name) => `已成功更新為「${name}」，全畫面文字與語音導覽皆已同步完成！`,
     voiceReadyTest: '您好，語言更新完畢，台北數位孿生語音導覽已切換為繁體中文。',
@@ -65,34 +123,53 @@ export const I18N_DICT = {
 
     // 地圖探索 MainExploreScreen
     searchPlaceholder: '搜尋 Google 2500+ 評論景點美食...',
+=======
+    updateDoneTitle: '語言更新完成',
+    updateDoneMsg: (name) =>
+      `已成功更新為「${name}」，全站介面與語音導覽皆已切換完成！`,
+    voiceReadyTest: '語言更新完成，語音導覽已切換為繁體中文。',
+    weatherSpeechPrefix: '您目前所在的',
+    tempUnit: '度。',
+
+    searchPlaceholder: '搜尋景點、美食或公車路線 (如 307)...',
+>>>>>>> Stashed changes
     catSpot: '景點',
     catFood: '美食',
     catEvent: '活動',
-    skipBtn: '略過此處',
+    skipBtn: '略過',
     likeBtn: '加入偏好',
-    reshuffleBtn: '換一批',
+    reshuffleBtn: '重新推薦',
     travelerNote: '旅人筆記',
     stopsCountUnit: '站',
     endRouteBtn: '結束路線',
-    reviewsUnit: '則評論',
-    indoorTag: '室內',
-    outdoorTag: '戶外',
+    reviewsUnit: '則真實評價',
+    indoorTag: '室內場館',
+    outdoorTag: '戶外漫步',
 
+<<<<<<< Updated upstream
     // 公車動態 BusKeypadScreen
     busScreenTitle: '台北公車即時動態',
+=======
+    busScreenTitle: '即時公車動態',
+>>>>>>> Stashed changes
     busInputPlaceholder: '輸入公車路線（例如：307、藍1、紅30）',
-    busQueryBtn: '查詢到站動態',
+    busQueryBtn: '查詢到站',
     busClearBtn: '清除',
+<<<<<<< Updated upstream
     busHotRoutes: '熱門觀光路線快選',
+=======
+    busHotRoutes: '雙北熱門路線快選',
+>>>>>>> Stashed changes
     busDirectionTo: '往',
     busStopListTitle: '沿線站牌預估到站',
     busArrivingSoon: '即將進站',
-    busMinsAway: (m) => `約 ${m} 分鐘`,
+    busMinsAway: (m) => `約 ${m} 分`,
 
     // 我的行程 TripsScreen
     tripsScreenTitle: '我的旅遊行程規劃',
     shareTripBtn: '分享行程',
     addDayBtn: '新增天數',
+<<<<<<< Updated upstream
     addStopBtn: '新增行程站點',
     viewDayRouteBtn: (d) => `在地圖上查看 Day ${d} 路線`,
     tripEmptyStops: '這一天尚未安排景點，點擊下方新增站點！',
@@ -104,15 +181,28 @@ export const I18N_DICT = {
     // 同好揪團 MeetupsScreen
     meetupsScreenTitle: '同好微旅行揪團',
     meetupsSubtitle: '與在地旅人一起探索台北巷弄與美食',
+=======
+    addStopBtn: '新增行程景點',
+    viewDayRouteBtn: (d) => `在地圖檢視 Day ${d} 整日路線`,
+    tripEmptyStops: '目前尚未安排任何景點，請點擊下方按鈕或從地圖搜尋直接加入！',
+    tripStopModalTitle: '新增行程景點',
+    tripStopNamePlaceholder: '景點或餐廳名稱（輸入自動搜尋座標）',
+    tripStopTimePlaceholder: '預計時間（例如 14:30）',
+    tripStopNotePlaceholder: '備註說明（選填）',
+
+    meetupsScreenTitle: '在地同好揪團',
+    meetupsSubtitle: '和志同道合的旅伴一起散步、探店、吃夜市',
+>>>>>>> Stashed changes
     createMeetupBtn: '發起揪團',
     meetupHostPrefix: '主揪：',
-    meetupSpotsLeft: (n) => `尚餘 ${n} 名額`,
+    meetupSpotsLeft: (n) => `剩 ${n} 個名額`,
     meetupFull: '已額滿',
-    meetupJoinBtn: '+1 報名加入',
-    meetupJoinedBtn: '已加入行程 ✓',
+    meetupJoinBtn: '我要 +1 報名',
+    meetupJoinedBtn: '已報名參加 ✓',
     meetupTimeLabel: '集合時間',
     meetupPlaceLabel: '集合地點',
     meetupModalTitle: '發起新的同好揪團',
+<<<<<<< Updated upstream
     meetupTitlePlaceholder: '活動主題（例如：大稻埕夕陽攝影團）',
     meetupPlacePlaceholder: '集合地點（例如：捷運北門站 3 號出口）',
     meetupTimePlaceholder: '集合時間（例如：16:30）',
@@ -137,6 +227,32 @@ export const I18N_DICT = {
         title: '滂沱大雨',
         tip: '雨勢較大且路面濕滑，出門請留意行車與步行安全，建議搭乘捷運直達室內場館。',
         acts: ['捷運直達室內特展', '百貨美食街巡禮', '熱騰騰牛肉麵暖胃'],
+=======
+    meetupTitlePlaceholder: '活動主題',
+    meetupPlacePlaceholder: '集合地點',
+    meetupTimePlaceholder: '時間（如 16:30）',
+
+    weather: {
+      pleasant: {
+        title: '溫和舒適',
+        tip: '微風徐徐、陽光柔和，非常適合沿著河岸步道與歷史街區悠閒漫步。',
+        acts: ['河岸散步', '老街巡禮', '戶外市集'],
+      },
+      hot: {
+        title: '晴朗偏熱',
+        tip: '今日紫外線較強且氣溫偏高，建議隨身補充水分，正午時段優先安排冷氣室內展館。',
+        acts: ['美術館看展', '室內觀景台', '冰品甜點'],
+      },
+      drizzle: {
+        title: '微雨涼爽',
+        tip: '空氣清新帶點細雨，隨身攜帶摺疊傘，最適合走進騎樓老街或文創咖啡廳。',
+        acts: ['騎樓漫步', '文創園區', '老宅咖啡'],
+      },
+      heavyRain: {
+        title: '雨勢較大',
+        tip: '路面濕滑且雨勢明顯，建議搭乘大眾運輸直達室內展覽與百貨美食街。',
+        acts: ['室內展覽', '百貨美食', '暖胃湯麵'],
+>>>>>>> Stashed changes
       },
     },
   },
@@ -147,6 +263,7 @@ export const I18N_DICT = {
     saveBtn: 'Save',
     okBtn: 'Got it',
     navBtn: 'Navigate',
+    addToTripBtn: '+ Add Trip',
 
     greeting: 'Good morning',
     explorerRole: 'Explorer',
@@ -186,7 +303,11 @@ export const I18N_DICT = {
     weatherSpeechPrefix: 'Today in Taipei, ',
     tempUnit: ' degrees.',
 
+<<<<<<< Updated upstream
     searchPlaceholder: 'Search top-rated Taipei spots & food...',
+=======
+    searchPlaceholder: 'Search spots, food or bus (e.g. 307)...',
+>>>>>>> Stashed changes
     catSpot: 'Spots',
     catFood: 'Food',
     catEvent: 'Events',
@@ -215,7 +336,11 @@ export const I18N_DICT = {
     addDayBtn: 'Add Day',
     addStopBtn: 'Add Stop',
     viewDayRouteBtn: (d) => `View Day ${d} Route on Map`,
+<<<<<<< Updated upstream
     tripEmptyStops: 'No stops planned yet. Tap below to add a stop!',
+=======
+    tripEmptyStops: 'No stops planned yet. Tap below or add directly from the map!',
+>>>>>>> Stashed changes
     tripStopModalTitle: 'Add Trip Stop',
     tripStopNamePlaceholder: 'Place or restaurant name',
     tripStopTimePlaceholder: 'Time slot (e.g. 14:30 PM)',
@@ -266,6 +391,7 @@ export const I18N_DICT = {
     saveBtn: '保存',
     okBtn: '完了',
     navBtn: 'ナビ',
+    addToTripBtn: '＋行程追加',
 
     greeting: 'おはようございます',
     explorerRole: 'エクスプローラー',
@@ -305,7 +431,11 @@ export const I18N_DICT = {
     weatherSpeechPrefix: '本日の台北は、',
     tempUnit: '度です。',
 
+<<<<<<< Updated upstream
     searchPlaceholder: '高評価の台北スポット・グルメを検索...',
+=======
+    searchPlaceholder: 'スポット・グルメ・バス番号(307)を検索...',
+>>>>>>> Stashed changes
     catSpot: '観光地',
     catFood: 'グルメ',
     catEvent: 'イベント',
@@ -385,6 +515,7 @@ export const I18N_DICT = {
     saveBtn: '저장',
     okBtn: '확인',
     navBtn: '길안내',
+    addToTripBtn: '+ 일정추가',
 
     greeting: '좋은 아침입니다',
     explorerRole: '탐험가',
@@ -424,7 +555,11 @@ export const I18N_DICT = {
     weatherSpeechPrefix: '오늘 타이베이는 ',
     tempUnit: '도입니다.',
 
+<<<<<<< Updated upstream
     searchPlaceholder: '인기 타이베이 명소 및 맛집 검색...',
+=======
+    searchPlaceholder: '명소, 맛집 또는 버스 번호(307) 검색...',
+>>>>>>> Stashed changes
     catSpot: '명소',
     catFood: '맛집',
     catEvent: '이벤트',
@@ -586,6 +721,31 @@ let globalState = {
 
 let initialized = false;
 const listeners = new Set();
+<<<<<<< Updated upstream
+=======
+let syncTimer = null;
+
+function scheduleCloudKnnSync() {
+  const profile = globalState.userProfile;
+  const userKey =
+    profile?.user_key ||
+    (profile?.google_sub ? `google_${profile.google_sub}` : '');
+  if (!userKey) return;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    fetch(`${BACKEND_BASE_URL}/api/user/knn-sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_key: userKey,
+        knn_prefs: globalState.userPrefs,
+        swipe_count: globalState.swipeCount,
+        visit_history: globalState.visitHistory,
+      }),
+    }).catch(() => {});
+  }, 1500);
+}
+>>>>>>> Stashed changes
 
 function emitChange() {
   listeners.forEach((fn) => fn({ ...globalState }));
@@ -647,6 +807,50 @@ export function useAppStore() {
     return () => listeners.delete(handler);
   }, []);
 
+<<<<<<< Updated upstream
+=======
+  const setUserProfile = useCallback(
+    (userProfile) => updateGlobalState({ userProfile }),
+    []
+  );
+
+  const logoutUser = useCallback(() => {
+    if (syncTimer) clearTimeout(syncTimer);
+    updateGlobalState({ userProfile: null });
+    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+  }, []);
+
+  const clearUserProfile = logoutUser;
+
+  const hydrateUserKnnFromCloud = useCallback((cloudData) => {
+    updateGlobalState((prev) => {
+      const mergedPrefs = { ...(cloudData?.knn_prefs || {}) };
+      Object.entries(prev.userPrefs || {}).forEach(([k, v]) => {
+        if (mergedPrefs[k] == null) mergedPrefs[k] = v;
+      });
+      return {
+        userPrefs: mergedPrefs,
+        swipeCount: Math.max(prev.swipeCount || 0, cloudData?.swipe_count || 0),
+        visitHistory:
+          Array.isArray(cloudData?.visit_history) && cloudData.visit_history.length > 0
+            ? cloudData.visit_history
+            : prev.visitHistory,
+      };
+    });
+    scheduleCloudKnnSync();
+  }, []);
+
+  const setDemoMode = useCallback((demoMode) => updateGlobalState({ demoMode: Boolean(demoMode) }), []);
+  const toggleDemoMode = useCallback(() => {
+    let nextValue = false;
+    updateGlobalState((prev) => {
+      nextValue = !prev.demoMode;
+      return { demoMode: nextValue };
+    });
+    return nextValue;
+  }, []);
+
+>>>>>>> Stashed changes
   const setLanguage = useCallback((language) => updateGlobalState({ language }), []);
   const installLanguagePack = useCallback((langCode) => {
     updateGlobalState((prev) => ({
@@ -666,6 +870,39 @@ export function useAppStore() {
     updateGlobalState((prev) => ({
       tripDays: typeof updater === 'function' ? updater(prev.tripDays) : updater,
     }));
+  }, []);
+
+  const addStopToTripDay = useCallback((dayNum, place) => {
+    if (!place || !Number.isFinite(Number(place.lat)) || !Number.isFinite(Number(place.lng))) {
+      return false;
+    }
+    const targetDay = Number(dayNum) || 1;
+    const newStop = {
+      id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: place.title || place.name || '地圖自選景點',
+      lat: Number(place.lat),
+      lng: Number(place.lng),
+      timeSlot: place.timeSlot || '14:00',
+      score: place.score || '9.5',
+      tag: place.category || '地圖探索加入',
+      note: place.address || place.description || '從 3D 城市地圖加入行程',
+    };
+
+    updateGlobalState((prev) => {
+      const existsDay = prev.tripDays.some((d) => d.day === targetDay);
+      const baseDays = existsDay
+        ? prev.tripDays
+        : [
+            ...prev.tripDays,
+            { day: targetDay, subtitle: `Day ${targetDay}`, stops: [] },
+          ];
+      return {
+        tripDays: baseDays.map((d) =>
+          d.day === targetDay ? { ...d, stops: [...d.stops, newStop] } : d
+        ),
+      };
+    });
+    return true;
   }, []);
 
   const addHistory = useCallback((entry) => {
@@ -711,6 +948,15 @@ export function useAppStore() {
   return {
     ...snap,
     t: I18N_DICT[snap.language] || I18N_DICT['zh-TW'],
+<<<<<<< Updated upstream
+=======
+    setUserProfile,
+    logoutUser,
+    clearUserProfile,
+    hydrateUserKnnFromCloud,
+    setDemoMode,
+    toggleDemoMode,
+>>>>>>> Stashed changes
     setLanguage,
     installLanguagePack,
     setVoiceVolume,
@@ -721,5 +967,6 @@ export function useAppStore() {
     setEvents,
     setTripTitle,
     setTripDays,
+    addStopToTripDay,
   };
 }
