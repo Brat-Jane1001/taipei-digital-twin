@@ -9,6 +9,18 @@ import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { useAppStore, DEMO_TAIPEI_STATION } from '../store/appStore';
 
+const DEMO_LOCATION_RESULT = {
+  coords: {
+    latitude: DEMO_TAIPEI_STATION.latitude,
+    longitude: DEMO_TAIPEI_STATION.longitude,
+  },
+  city: DEMO_TAIPEI_STATION.city,
+  district: DEMO_TAIPEI_STATION.district,
+  label: DEMO_TAIPEI_STATION.label,
+  status: 'demo',
+  isDemo: true,
+};
+
 function withTimeout(promise, ms) {
   return Promise.race([
     promise,
@@ -164,19 +176,7 @@ export default function useUserLocation() {
     };
   }, []);
 
-  if (demoMode) {
-    return {
-      coords: {
-        latitude: DEMO_TAIPEI_STATION.latitude,
-        longitude: DEMO_TAIPEI_STATION.longitude,
-      },
-      city: DEMO_TAIPEI_STATION.city,
-      district: DEMO_TAIPEI_STATION.district,
-      label: DEMO_TAIPEI_STATION.label,
-      status: 'demo',
-      isDemo: true,
-    };
-  }
+  if (demoMode) return DEMO_LOCATION_RESULT;
 
   return {
     ...realState,

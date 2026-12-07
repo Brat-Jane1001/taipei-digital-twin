@@ -570,21 +570,24 @@ const listeners = new Set();
 let syncTimer = null;
 
 function scheduleCloudKnnSync() {
-  const sub = globalState.userProfile?.google_sub;
-  if (!sub) return;
+  const profile = globalState.userProfile;
+  const sub = profile?.google_sub;
+  const userKey = profile?.user_key || profile?.id;
+  if (!sub && !userKey) return;
   if (syncTimer) clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
     fetch(`${BACKEND_BASE_URL}/api/user/knn-sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        google_sub: sub,
+        google_sub: sub || undefined,
+        user_key: userKey || undefined,
         knn_prefs: globalState.userPrefs,
         swipe_count: globalState.swipeCount,
         visit_history: globalState.visitHistory,
       }),
     }).catch(() => {});
-  }, 1500); // 防抖 1.5 秒，連續滑卡時合併成一次請求寫入資料庫
+  }, 1500);
 }
 
 function emitChange() {
@@ -653,11 +656,6 @@ export function useAppStore() {
     []
   );
 
-  const logoutUser = useCallback(() => {
-    if (syncTimer) clearTimeout(syncTimer);
-    updateGlobalState({ userProfile: null });
-  }, []);
-
   const hydrateUserKnnFromCloud = useCallback((cloudData) => {
     updateGlobalState((prev) => {
       const mergedPrefs = { ...(cloudData?.knn_prefs || {}) };
@@ -700,6 +698,48 @@ export function useAppStore() {
   const setVoiceEnabled = useCallback((voiceEnabled) => updateGlobalState({ voiceEnabled }), []);
   const setEvents = useCallback((events) => updateGlobalState({ events }), []);
   const setTripTitle = useCallback((tripTitle) => updateGlobalState({ tripTitle }), []);
+
+  const logoutUser = useCallback(async () => {
+    if (syncTimer) clearTimeout(syncTimer);
+    globalState = { ...globalState, userProfile: null };
+    listeners.forEach((fn) => fn({ ...globalState }));
+    const { events, demoMode, ...persistPayload } = globalState;
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistPayload));
+    } catch (_) {}
+  }, []);
+
+  const addStopToTripDay = useCallback((dayNumber, stopObj) => {
+    if (!stopObj || !Number.isFinite(Number(stopObj.lat)) || !Number.isFinite(Number(stopObj.lng))) {
+      return;
+    }
+    const newStop = {
+      id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: stopObj.name || stopObj.title || '未命名地點',
+      lat: Number(stopObj.lat),
+      lng: Number(stopObj.lng),
+      timeSlot: stopObj.timeSlot || '14:00',
+      score: String(stopObj.googleRating || stopObj.score || '4.5'),
+      tag: stopObj.category || '地圖加入',
+      note: stopObj.note || stopObj.fullAddress || stopObj.location || '',
+    };
+    updateGlobalState((prev) => {
+      const exists = prev.tripDays.some((d) => d.day === dayNumber);
+      if (!exists) {
+        return {
+          tripDays: [
+            ...prev.tripDays,
+            { day: dayNumber, subtitle: `Day ${dayNumber}`, stops: [newStop] },
+          ].sort((a, b) => a.day - b.day),
+        };
+      }
+      return {
+        tripDays: prev.tripDays.map((d) =>
+          d.day === dayNumber ? { ...d, stops: [...(d.stops || []), newStop] } : d
+        ),
+      };
+    });
+  }, []);
 
   const setTripDays = useCallback((updater) => {
     updateGlobalState((prev) => ({
@@ -755,6 +795,8 @@ export function useAppStore() {
     t: I18N_DICT[snap.language] || I18N_DICT['zh-TW'],
     setUserProfile,
     logoutUser,
+    clearUserProfile: logoutUser,
+    addStopToTripDay,
     hydrateUserKnnFromCloud,
     setDemoMode,
     toggleDemoMode,

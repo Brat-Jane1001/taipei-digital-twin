@@ -12,6 +12,7 @@ import {
   PanResponder,
   Alert,
   ActivityIndicator,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -26,6 +27,7 @@ import MapScreen from './MapScreen';
 import { useAppStore, speakSiriStyle, DEMO_TAIPEI_STATION } from '../store/appStore';
 import useUserLocation from '../hooks/useUserLocation';
 import MeetupService from '../services/MeetupService';
+import BusService from '../services/BusService';
 
 const MapScreenAny = MapScreen as React.ComponentType<any>;
 const { width, height } = Dimensions.get('window');
@@ -147,12 +149,22 @@ function formatMeetupTime(m: any): string {
   return m.time || '近期舉辦';
 }
 
+function looksLikeBusRoute(raw: string): boolean {
+  const q = String(raw || '').trim();
+  if (!q || q.length > 10) return false;
+  if (/^\d{1,4}[A-Za-z東南西北區副直]?$/.test(q)) return true;
+  if (/^(紅|藍|綠|棕|橘|小|市民小巴|內科|南軟|跳蛙|F|R|BL|G|BR|O)\s*\d+/i.test(q)) return true;
+  if (/幹線$/.test(q)) return true;
+  if (q.toUpperCase() === 'TEST') return true;
+  return false;
+}
+
 type Props = NativeStackScreenProps<RootStackParamList, 'MainExplore'>;
 
 export default function MainExploreScreen({ navigation, route }: Props) {
   const mapRef = useRef<any>(null);
   const sheetRef = useRef<BottomSheet>(null);
-  const snapPoints = useMemo(() => ['16%', '54%', '88%'], []);
+  const snapPoints = useMemo(() => ['15%', '48%', '76%'], []);
   const [sheetIndex, setSheetIndex] = useState(route?.params?.openAI ? 2 : 1);
 
   const [isNavigating, setIsNavigating] = useState(false);
@@ -164,37 +176,23 @@ export default function MainExploreScreen({ navigation, route }: Props) {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [activeTripRoute, setActiveTripRoute] = useState<any>(null);
   const [trackedBusRoute, setTrackedBusRoute] = useState<{ city: string; name: string } | null>(null);
+  const [pendingTripStop, setPendingTripStop] = useState<any>(null);
 
-  // 每 15 秒即時更新正在追蹤的單一公車路線全部班次
+  // 每 15 秒更新正在追蹤的公車即時位置與站牌到站時間
   useEffect(() => {
     if (!trackedBusRoute) return;
     let cancelled = false;
     const pollBuses = async () => {
       try {
-        const cities =
-          trackedBusRoute.city === 'ALL' ? ['Taipei', 'NewTaipei'] : [trackedBusRoute.city];
-        const results = await Promise.all(
-          cities.map((c) =>
-            fetch(
-              `${BACKEND_BASE_URL}/api/bus/live?city=${encodeURIComponent(c)}&route=${encodeURIComponent(trackedBusRoute.name)}`
-            )
-              .then((r) => (r.ok ? r.json() : null))
-              .catch(() => null)
-          )
-        );
+        const [buses, stops] = await Promise.all([
+          BusService.getLiveCrossCity(trackedBusRoute.name),
+          BusService.getStopsWithEtaCrossCity(trackedBusRoute.name),
+        ]);
         if (cancelled) return;
-        const seenPlates = new Set<string>();
-        const mergedBuses: any[] = [];
-        for (const res of results) {
-          const list = Array.isArray(res?.data?.buses) ? res.data.buses : [];
-          for (const b of list) {
-            const key = b.id ? `${b.id}-${b.d}` : `${b.lat},${b.lng}`;
-            if (seenPlates.has(key)) continue;
-            seenPlates.add(key);
-            mergedBuses.push(b);
-          }
+        mapRef.current?.setBuses?.(trackedBusRoute.name, buses, false);
+        if (stops.length > 0) {
+          mapRef.current?.setBusStops?.(trackedBusRoute.name, stops, false);
         }
-        mapRef.current?.setBuses?.(trackedBusRoute.name, mergedBuses, false);
       } catch (_) {}
     };
     const timer = setInterval(pollBuses, 15000);
@@ -274,7 +272,25 @@ export default function MainExploreScreen({ navigation, route }: Props) {
     t,
     voiceVolume,
     voiceEnabled,
-  } = useAppStore();
+    tripDays,
+    addStopToTripDay,
+    userProfile,
+  } = useAppStore() as any;
+
+  const handleConfirmAddStopToDay = (dayNum: number) => {
+    if (!pendingTripStop) return;
+    const target = pendingTripStop;
+    addStopToTripDay(dayNum, target);
+    setPendingTripStop(null);
+    Alert.alert(
+      '已加入行程',
+      `已將「${target.title || target.name}」加入 Day ${dayNum}`,
+      [
+        { text: '繼續探索', style: 'cancel' },
+        { text: '查看行程', onPress: () => navigation.navigate('Trips') },
+      ]
+    );
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -390,41 +406,50 @@ export default function MainExploreScreen({ navigation, route }: Props) {
     }, [loadApprovedMeetups])
   );
 
-  // 查詢特定公車路線並亮出雙北該路所有班次（去程與返程）
-  const handleSelectBusRoute = async (routeName: string) => {
+  const handleJoinMeetupFromMap = async (card: any) => {
+    if (!card?.rawMeetupId) return;
     try {
-      const results = await Promise.all(
-        ['Taipei', 'NewTaipei'].map((city) =>
-          fetch(
-            `${BACKEND_BASE_URL}/api/bus/live?city=${city}&route=${encodeURIComponent(routeName)}`
-          )
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null)
-        )
+      await (MeetupService as any).join(
+        card.rawMeetupId,
+        (userProfile?.name || '探索玩家').trim().slice(0, 30)
       );
+      await loadApprovedMeetups();
+      Alert.alert('報名成功', `已加入「${card.title}」，可點擊導航前往集合地點！`);
+    } catch (err: any) {
+      Alert.alert('無法報名', err?.message || '此活動可能已額滿或已報名');
+    }
+  };
 
-      const seenPlates = new Set<string>();
-      const allBuses: any[] = [];
-      for (const res of results) {
-        const list = Array.isArray(res?.data?.buses) ? res.data.buses : [];
-        for (const b of list) {
-          const key = b.id ? `${b.id}-${b.d}` : `${b.lat},${b.lng}`;
-          if (seenPlates.has(key)) continue;
-          seenPlates.add(key);
-          allBuses.push(b);
-        }
-      }
+  // 查詢特定公車路線並亮出雙北該路所有班次（去程與返程）
+const handleSelectBusRoute = async (routeName: string) => {
+    const clean = String(routeName || '').trim();
+    if (!clean) return;
+    try {
+      const [allBuses, allStops] = await Promise.all([
+        BusService.getLiveCrossCity(clean),
+        BusService.getStopsWithEtaCrossCity(clean),
+      ]);
 
-      if (allBuses.length === 0) {
+      if (allBuses.length === 0 && allStops.length === 0) {
         setTrackedBusRoute(null);
         mapRef.current?.clearBuses?.();
-        Alert.alert('目前無執勤班次', `「${routeName}」公車目前線上無執勤車輛或尚未發車`);
+        Alert.alert('查無公車路線', `找不到「${clean}」的雙北公車路線或目前無營運資料`);
         return;
       }
 
-      setTrackedBusRoute({ city: 'ALL', name: routeName });
+      setTrackedBusRoute({ city: 'ALL', name: clean });
       sheetRef.current?.snapToIndex(0);
-      mapRef.current?.setBuses?.(routeName, allBuses, true);
+      if (allStops.length > 0) {
+        mapRef.current?.setBusStops?.(clean, allStops, allBuses.length === 0);
+      }
+      if (allBuses.length > 0) {
+        mapRef.current?.setBuses?.(clean, allBuses, true);
+      } else {
+        Alert.alert(
+          '目前無執勤班次',
+          `已在地圖顯示「${clean}」沿線 ${allStops.length} 個站牌（點擊站牌可看發車／到站狀態）`
+        );
+      }
     } catch (_) {
       Alert.alert('公車查詢失敗', '暫時無法取得即時公車動態，請稍後再試');
     }
@@ -449,6 +474,9 @@ export default function MainExploreScreen({ navigation, route }: Props) {
 
         return {
           id: `meetup-${m.id}`,
+          rawMeetupId: m.id,
+          isHost: Boolean(m.is_host),
+          joined: Boolean(m.joined),
           title: m.title,
           category: 'event',
           environment: 'indoor',
@@ -563,6 +591,16 @@ export default function MainExploreScreen({ navigation, route }: Props) {
         });
         if (busMatches.length >= 2) break;
       }
+    }
+
+    if (looksLikeBusRoute(q) && !seenBusNames.has(q)) {
+      busMatches.unshift({
+        id: `bus-direct-${q}`,
+        isBus: true,
+        busRoute: q,
+        title: `🚌 ${q} 公車即時動態`,
+        subtitle: '跨台北市與新北市查詢 · 顯示車輛與去返程站牌',
+      });
     }
 
     // 3. 匹配本地景點 / 美食 / 揪團
@@ -712,38 +750,47 @@ export default function MainExploreScreen({ navigation, route }: Props) {
 
   useEffect(() => {
     const params: any = route?.params;
-    if (params?.busRoute?.name) {
-      const targetBus = {
-        city: params.busRoute.city || 'Taipei',
-        name: params.busRoute.name,
-      };
-      setTrackedBusRoute(targetBus);
-      setSearchQuery(targetBus.name);
+    if (!params) return;
+
+    if (params.busRoute?.name) {
+      setSearchQuery(params.busRoute.name);
       setTimeout(() => {
-        fetch(
-          `${BACKEND_BASE_URL}/api/bus/live?city=${encodeURIComponent(targetBus.city)}&route=${encodeURIComponent(targetBus.name)}`
-        )
-          .then((r) => (r.ok ? r.json() : null))
-          .then((json) => {
-            const buses = Array.isArray(json?.data?.buses) ? json.data.buses : [];
-            if (buses.length === 0) {
-              setTrackedBusRoute(null);
-              mapRef.current?.clearBuses?.();
-              Alert.alert('目前無執勤班次', `「${targetBus.name}」公車目前線上無執勤車輛`);
-              return;
-            }
-            sheetRef.current?.snapToIndex(0);
-            mapRef.current?.setBuses?.(targetBus.name, buses, true);
-          })
-          .catch(() => {});
+        handleSelectBusRoute(params.busRoute.name);
       }, 350);
     }
 
-    if (params?.navigateSpot) {
-      const spot = params.navigateSpot;
+    if (params.tripDayRoute?.stops?.length > 0) {
+      setActiveTripRoute(params.tripDayRoute);
+      setTimeout(() => {
+        mapRef.current?.showTripRoute?.(params.tripDayRoute.stops);
+      }, 350);
+    } else if (params.showTrip?.stops?.length > 0) {
+      setActiveTripRoute({
+        tripTitle: params.showTrip.title || '行程路線',
+        day: 1,
+        stops: params.showTrip.stops.map((s: any, idx: number) => ({
+          id: s.id || `sh-${idx}`,
+          name: s.name || s.title,
+          lat: s.lat,
+          lng: s.lng,
+        })),
+      });
+      setTimeout(() => {
+        mapRef.current?.showTripRoute?.(params.showTrip.stops);
+      }, 350);
+    }
+
+    if (params.focus?.lat && params.focus?.lng) {
+      sheetRef.current?.snapToIndex(0);
+      setTimeout(() => {
+        mapRef.current?.flyTo?.(params.focus.lat, params.focus.lng, 16.5);
+      }, 350);
+    }
+
+    if (params.navigateSpot) {
       setActiveTripRoute(null);
       setTimeout(() => {
-        mapRef.current?.startNavigation(spot);
+        mapRef.current?.startNavigation?.(params.navigateSpot);
       }, 300);
     }
   }, [route?.params]);
@@ -796,7 +843,7 @@ export default function MainExploreScreen({ navigation, route }: Props) {
     });
   }, [activeCategory, meetupCards, spotAndFoodCards, searchQuery]);
 
-  const currentCard =
+  const currentCard: any =
     filteredDeck.length > 0 ? filteredDeck[cardIndex % filteredDeck.length] : null;
 
   const handleStartNavigate = (spot: any) => {
@@ -956,6 +1003,11 @@ export default function MainExploreScreen({ navigation, route }: Props) {
           navigation={navigation}
           route={route}
           onNavigationChange={setIsNavigating}
+          onClearMap={() => {
+         setTrackedBusRoute(null);
+         setActiveTripRoute(null);
+         setSearchQuery('');
+       }}
         />
       </View>
 
@@ -965,41 +1017,25 @@ export default function MainExploreScreen({ navigation, route }: Props) {
             <TouchableOpacity style={styles.whiteCircleBtn} onPress={goBackHome}>
               <Ionicons name="chevron-back" size={20} color="#0F172A" />
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.weatherPill,
-                isDemo && { borderColor: '#F59E0B', backgroundColor: '#FFFBEB' },
-              ]}
-              activeOpacity={0.85}
-              onPress={() =>
-                (navigation as any).navigate('Weather', { coords: safeCoords, placeLabel })
-              }
-            >
-              <Text style={styles.weatherIcon}>{weather.icon}</Text>
-              <View style={{ flexShrink: 1 }}>
-                <Text style={styles.weatherTemp} numberOfLines={1}>
-                  {isDemo
-                    ? `台北車站 · ${weather.temp}`
-                    : placeLabel
-                    ? `${placeLabel} · ${weather.temp}`
-                    : weather.temp}
-                </Text>
-                <Text style={styles.weatherDesc} numberOfLines={1}>
-                  {weather.desc}
-                </Text>
-              </View>
-            </TouchableOpacity>
-
+            
             <View style={styles.searchWhiteBar}>
               <Ionicons name="search" size={16} color="#64748B" />
               <TextInput
                 style={styles.searchInput}
-                placeholder="搜尋地點、餐廳、公車號..."
+                placeholder="搜尋地點、美食或公車號（如 307）"
                 placeholderTextColor="#94A3B8"
                 value={searchQuery}
                 returnKeyType="search"
                 onSubmitEditing={() => {
+                  const cleanQ = searchQuery.trim();
+                  const exactPreset = TAIPEI_PRESET_PLACES.find(
+                    (p) => p.title.toLowerCase() === cleanQ.toLowerCase()
+                  );
+                  if (!exactPreset && looksLikeBusRoute(cleanQ)) {
+                    setSearchSuggestions([]);
+                    handleSelectBusRoute(cleanQ);
+                    return;
+                  }
                   const exactBus = searchSuggestions.find((s) => s.isBus);
                   if (exactBus) {
                     setSearchSuggestions([]);
@@ -1095,20 +1131,37 @@ export default function MainExploreScreen({ navigation, route }: Props) {
                   </TouchableOpacity>
 
                   {!sug.isBus && (
-                    <TouchableOpacity
-                      style={styles.autocompleteNavBtn}
-                      onPress={() => {
-                        setSearchSuggestions([]);
-                        handleStartNavigate({
-                          title: sug.title,
-                          lat: sug.lat,
-                          lng: sug.lng,
-                          category: 'spot',
-                        });
-                      }}
-                    >
-                      <Ionicons name="navigate" size={13} color="#FFFFFF" />
-                    </TouchableOpacity>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <TouchableOpacity
+                        style={styles.autocompleteAddTripBtn}
+                        onPress={() => {
+                          setSearchSuggestions([]);
+                          setPendingTripStop({
+                            title: sug.title,
+                            lat: sug.lat,
+                            lng: sug.lng,
+                            location: sug.subtitle,
+                            category: 'spot',
+                          });
+                        }}
+                      >
+                        <Text style={styles.autocompleteAddTripText}>＋行程</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.autocompleteNavBtn}
+                        onPress={() => {
+                          setSearchSuggestions([]);
+                          handleStartNavigate({
+                            title: sug.title,
+                            lat: sug.lat,
+                            lng: sug.lng,
+                            category: 'spot',
+                          });
+                        }}
+                      >
+                        <Ionicons name="navigate" size={13} color="#FFFFFF" />
+                      </TouchableOpacity>
+                    </View>
                   )}
                 </View>
               ))}
@@ -1217,6 +1270,7 @@ export default function MainExploreScreen({ navigation, route }: Props) {
           ref={sheetRef}
           index={sheetIndex}
           snapPoints={snapPoints}
+          topInset={136}
           onChange={handleSheetChanges}
           handleIndicatorStyle={styles.handleIndicator}
           backgroundStyle={styles.whiteSheetBg}
@@ -1308,6 +1362,12 @@ export default function MainExploreScreen({ navigation, route }: Props) {
                       />
                     </TouchableOpacity>
                     <TouchableOpacity
+                      style={styles.addTripIconBtn}
+                      onPress={() => setPendingTripStop(currentCard)}
+                    >
+                      <Ionicons name="add-circle-outline" size={18} color="#2563EB" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
                       style={styles.navStartBtn}
                       onPress={() => handleStartNavigate(currentCard)}
                     >
@@ -1364,6 +1424,46 @@ export default function MainExploreScreen({ navigation, route }: Props) {
                         <Ionicons name="close" size={16} color="#64748B" />
                         <Text style={styles.passLightText}>{t.skipBtn}</Text>
                       </TouchableOpacity>
+                      {currentCard.category === 'event' ? (
+                   <TouchableOpacity
+                        style={[
+                          styles.likeLightBtn,
+                          (currentCard.isHost || currentCard.joined) && {
+                            backgroundColor: '#ECFDF5',
+                            borderColor: '#A7F3D0',
+                          },
+                        ]}
+                        disabled={currentCard.isHost || currentCard.joined}
+                        onPress={() => handleJoinMeetupFromMap(currentCard)}
+                      >
+                        <Ionicons
+                          name={
+                            currentCard.isHost || currentCard.joined
+                              ? 'checkmark-circle'
+                              : 'hand-right-outline'
+                          }
+                          size={15}
+                          color={currentCard.isHost || currentCard.joined ? '#059669' : '#2563EB'}
+                        />
+                        <Text
+                          style={[
+                            styles.likeLightText,
+                            (currentCard.isHost || currentCard.joined) && { color: '#059669' },
+                          ]}
+                        >
+                          {(() => {
+                              const btnDict: Record<string, { host: string; joined: string; join: string }> = {
+                                'zh-TW': { host: '我是主揪', joined: '已報名參加', join: '報名參加' },
+                                'en-US': { host: 'Hosting', joined: 'Joined', join: 'Join Meetup' },
+                                'ja-JP': { host: '主催者', joined: '参加済み', join: '参加する' },
+                                'ko-KR': { host: '호스트', joined: '참여 완료', join: '참여하기' },
+                              };
+                              const d = btnDict[language] || btnDict['zh-TW'];
+                              return currentCard.isHost ? d.host : currentCard.joined ? d.joined : d.join;
+                            })()}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : (
                       <TouchableOpacity
                         style={styles.likeLightBtn}
                         onPress={() => triggerSwipe('right')}
@@ -1371,6 +1471,7 @@ export default function MainExploreScreen({ navigation, route }: Props) {
                         <Ionicons name="heart" size={15} color="#2563EB" />
                         <Text style={styles.likeLightText}>{t.likeBtn}</Text>
                       </TouchableOpacity>
+                 )}
                     </View>
                   </Animated.View>
                 )}
@@ -1427,6 +1528,12 @@ export default function MainExploreScreen({ navigation, route }: Props) {
                                   {rec.title}
                                 </Text>
                                 <TouchableOpacity
+                                  style={styles.miniAddTripBtn}
+                                  onPress={() => setPendingTripStop(rec)}
+                                >
+                                  <Text style={styles.miniAddTripText}>＋行程</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
                                   style={styles.miniNavBtn}
                                   onPress={() => handleStartNavigate(rec)}
                                 >
@@ -1471,6 +1578,52 @@ export default function MainExploreScreen({ navigation, route }: Props) {
           </BottomSheetScrollView>
         </BottomSheet>
       )}
+      <Modal
+        visible={Boolean(pendingTripStop)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPendingTripStop(null)}
+      >
+        <View style={styles.dayPickerBackdrop}>
+          <View style={styles.dayPickerCard}>
+            <Text style={styles.dayPickerTitle}>加入哪一天行程？</Text>
+            <Text style={styles.dayPickerSub} numberOfLines={1}>
+              📍 {pendingTripStop?.title || pendingTripStop?.name}
+            </Text>
+
+            <View style={{ gap: 8, marginVertical: 14 }}>
+              {(tripDays || [{ day: 1, stops: [] }]).map((d: any) => (
+                <TouchableOpacity
+                  key={d.day}
+                  style={styles.dayOptionBtn}
+                  onPress={() => handleConfirmAddStopToDay(d.day)}
+                >
+                  <Text style={styles.dayOptionText}>
+                    Day {d.day}（目前 {d.stops?.length || 0} 站）
+                  </Text>
+                  <Ionicons name="add-circle" size={18} color="#2563EB" />
+                </TouchableOpacity>
+              ))}
+              <TouchableOpacity
+                style={[styles.dayOptionBtn, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}
+                onPress={() => handleConfirmAddStopToDay((tripDays?.length || 1) + 1)}
+              >
+                <Text style={[styles.dayOptionText, { color: '#1D4ED8' }]}>
+                  ＋ 新增 Day {(tripDays?.length || 1) + 1} 並加入
+                </Text>
+                <Ionicons name="calendar-outline" size={17} color="#1D4ED8" />
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={styles.dayPickerCancelBtn}
+              onPress={() => setPendingTripStop(null)}
+            >
+              <Text style={styles.dayPickerCancelText}>取消</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </GestureHandlerRootView>
   );
 }
@@ -1891,4 +2044,67 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   miniNavText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  autocompleteAddTripBtn: {
+  backgroundColor: '#EFF6FF',
+  borderWidth: 1,
+  borderColor: '#BFDBFE',
+  paddingHorizontal: 8,
+  height: 30,
+  borderRadius: 15,
+  alignItems: 'center',
+  justifyContent: 'center',
+  },
+  autocompleteAddTripText: { fontSize: 11.5, fontWeight: '800', color: '#2563EB' },
+  addTripIconBtn: {
+  width: 36,
+  height: 36,
+  borderRadius: 18,
+  backgroundColor: '#EFF6FF',
+  borderWidth: 1,
+  borderColor: '#BFDBFE',
+  alignItems: 'center',
+  justifyContent: 'center',
+  },
+  miniAddTripBtn: {
+  backgroundColor: '#EFF6FF',
+  borderWidth: 1,
+  borderColor: '#BFDBFE',
+  paddingHorizontal: 7,
+  paddingVertical: 4,
+  borderRadius: 10,
+  },
+  miniAddTripText: { color: '#2563EB', fontSize: 10.5, fontWeight: '800' },
+  dayPickerBackdrop: {
+  flex: 1,
+  backgroundColor: 'rgba(15, 23, 42, 0.5)',
+  justifyContent: 'center',
+  padding: 24,
+  },
+  dayPickerCard: {
+  backgroundColor: '#FFFFFF',
+  borderRadius: 22,
+  padding: 20,
+  },
+  dayPickerTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
+  dayPickerSub: { fontSize: 13, color: '#475569', marginTop: 4 },
+  dayOptionBtn: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  backgroundColor: '#F8FAFC',
+  borderWidth: 1,
+  borderColor: '#E2E8F0',
+  borderRadius: 14,
+  paddingHorizontal: 14,
+  paddingVertical: 12,
+  },
+  dayOptionText: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  dayPickerCancelBtn: {
+  height: 42,
+  borderRadius: 12,
+  backgroundColor: '#F1F5F9',
+  alignItems: 'center',
+  justifyContent: 'center',
+  },
+  dayPickerCancelText: { fontSize: 14, fontWeight: '700', color: '#475569' },
 });

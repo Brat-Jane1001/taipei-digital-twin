@@ -29,6 +29,8 @@ export type RootStackParamList = {
         busRoute?: { city: string; name: string };
         showTrip?: { title: string; stops: any[] };
         openAI?: boolean;
+        tripDayRoute?: { tripTitle: string; day: number; stops: any[] };
+        navigateSpot?: any;
       }
     | undefined;
 
@@ -45,7 +47,7 @@ export type RootStackParamList = {
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 const linking: LinkingOptions<RootStackParamList> = {
-  prefixes: ['taipeidt://'],
+  prefixes: ['taipeidigitaltwin://', 'taipeidt://'],
   config: {
     screens: {
       TripViewer: 'trip/:code',

@@ -17,35 +17,60 @@ import * as Google from 'expo-auth-session/providers/google';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../App';
 import { useAppStore } from '../store/appStore';
+import { getDeviceId } from '../services/DeviceService';
 
 WebBrowser.maybeCompleteAuthSession();
 
 const BACKEND_BASE_URL = 'https://tpdgt.onrender.com';
 
-const GOOGLE_WEB_CLIENT_ID = '40195681406-gkh02n3p8ab7bp5sd2apc8fklou91pb1.apps.googleusercontent.com';
-const GOOGLE_ANDROID_CLIENT_ID = '40195681406-bduj4vnkngajvb5207sbu593r3tiqihg.apps.googleusercontent.com';
+const GOOGLE_WEB_CLIENT_ID =
+  '40195681406-gkh02n3p8ab7bp5sd2apc8fklou91pb1.apps.googleusercontent.com';
+const GOOGLE_ANDROID_CLIENT_ID =
+  '40195681406-bduj4vnkngajvb5207sbu593r3tiqihg.apps.googleusercontent.com';
+// 防止 iOS 在初始化 Google.useAuthRequest 時直接拋錯閃退
+const GOOGLE_IOS_CLIENT_ID =
+  process.env.EXPO_PUBLIC_IOS_CLIENT_ID || 'ios-client-id-placeholder.apps.googleusercontent.com';
+
+const IS_EXPO_GO = (() => {
+  try {
+    const Constants = require('expo-constants').default;
+    return (
+      Constants?.appOwnership === 'expo' ||
+      Constants?.executionEnvironment === 'storeClient'
+    );
+  } catch {
+    return false;
+  }
+})();
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Login'> & {
   onLoginSuccess?: (username: string) => void;
 };
 
 export default function LoginScreen({ navigation, onLoginSuccess }: Props) {
-  const { userProfile, setUserProfile, hydrateUserKnnFromCloud } = useAppStore();
+  const { userProfile, setUserProfile, hydrateUserKnnFromCloud } = useAppStore() as any;
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
   const [isSignUp, setIsSignUp] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
 
-  // 原生 Development Build / APK 會自動讀取 app.json 的 scheme 與 androidClientId
   const [request, response, promptAsync] = Google.useAuthRequest({
     webClientId: GOOGLE_WEB_CLIENT_ID,
     androidClientId: GOOGLE_ANDROID_CLIENT_ID,
+    iosClientId: GOOGLE_IOS_CLIENT_ID,
     scopes: ['profile', 'email'],
   });
+
+  // 進入登入頁時背景靜默喚醒 Render 伺服器（解決冷啟動逾時）
+  useEffect(() => {
+    fetch(`${BACKEND_BASE_URL}/`).catch(() => {});
+  }, []);
 
   const completeLogin = (
     profile: {
       id: string;
+      user_key?: string;
       google_sub?: string;
       name: string;
       email?: string;
@@ -65,8 +90,9 @@ export default function LoginScreen({ navigation, onLoginSuccess }: Props) {
     navigation.replace('Home', { username: profile.name });
   };
 
+  // 老用戶（Google / 帳密 / 訪客）下次開啟自動免登入跳轉首頁
   useEffect(() => {
-    if (userProfile && userProfile.provider === 'google' && userProfile.name) {
+    if (userProfile && userProfile.id && userProfile.name) {
       if (typeof onLoginSuccess === 'function') {
         onLoginSuccess(userProfile.name);
       }
@@ -85,8 +111,8 @@ export default function LoginScreen({ navigation, onLoginSuccess }: Props) {
     if (response.type === 'error') {
       setGoogleLoading(false);
       Alert.alert(
-        'Google 登入失敗',
-        response.error?.message || '請檢查 Google Cloud Console 的 Android SHA-1 指紋與測試人員設定'
+        '暫不支援 Google 登入',
+        '此環境暫不支援 Google 登入，請使用帳號密碼或訪客體驗。'
       );
       return;
     }
@@ -154,28 +180,109 @@ export default function LoginScreen({ navigation, onLoginSuccess }: Props) {
   }, [response]);
 
   const handleGooglePress = async () => {
+    if (IS_EXPO_GO || (Platform.OS === 'ios' && GOOGLE_IOS_CLIENT_ID.includes('placeholder'))) {
+      Alert.alert(
+        '暫不支援 Google 登入',
+        '此環境暫不支援 Google 登入，請使用帳號密碼或訪客體驗。'
+      );
+      return;
+    }
     setGoogleLoading(true);
     try {
       await promptAsync();
     } catch (_) {
       setGoogleLoading(false);
+      Alert.alert(
+        '暫不支援 Google 登入',
+        '此環境暫不支援 Google 登入，請使用帳號密碼或訪客體驗。'
+      );
     }
   };
 
-  const handleSubmit = () => {
-    const displayName = account.trim() || '台北探索者';
-    completeLogin({
-      id: `local_${Date.now()}`,
-      name: displayName,
-      email: account.includes('@') ? account.trim() : '',
-      isGuest: false,
-      provider: 'local',
-    });
+  const handleSubmit = async () => {
+    const cleanAccount = account.trim();
+    const cleanPassword = password.trim();
+
+    if (!cleanAccount || cleanPassword.length < 4) {
+      Alert.alert('欄位不完整', '請輸入帳號與至少 4 碼密碼');
+      return;
+    }
+
+    setAuthLoading(true);
+    try {
+      const endpoint = isSignUp ? '/api/auth/register' : '/api/auth/login';
+      const res = await fetch(`${BACKEND_BASE_URL}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_key: cleanAccount,
+          username: cleanAccount,
+          name: cleanAccount,
+          email: cleanAccount.includes('@') ? cleanAccount : undefined,
+          password: cleanPassword,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+
+      if (res.ok && (json?.success || json?.ok || json?.user)) {
+        const u = json.user || json.data || {};
+        completeLogin(
+          {
+            id: String(u.id || `local_${cleanAccount}`),
+            user_key: u.user_key || cleanAccount,
+            name: u.name || u.display_name || cleanAccount,
+            email: u.email || (cleanAccount.includes('@') ? cleanAccount : ''),
+            isGuest: false,
+            provider: 'local',
+          },
+          {
+            knn_prefs: u.knn_prefs,
+            swipe_count: u.swipe_count,
+            visit_history: u.visit_history,
+          }
+        );
+        return;
+      }
+
+      // 若後端尚未部署 /api/auth/register 或 /api/auth/login（404），給予明確提示並提供本機體驗
+      if (res.status === 404) {
+        Alert.alert(
+          '後端帳密路由尚未部署',
+          '目前已先以本機帳號模式登入體驗，待後端補齊 /api/auth 路由後即可自動同步雲端。',
+          [
+            {
+              text: '繼續體驗',
+              onPress: () =>
+                completeLogin({
+                  id: `local_${cleanAccount}`,
+                  user_key: cleanAccount,
+                  name: cleanAccount,
+                  email: cleanAccount.includes('@') ? cleanAccount : '',
+                  isGuest: false,
+                  provider: 'local',
+                }),
+            },
+          ]
+        );
+        return;
+      }
+
+      Alert.alert(
+        isSignUp ? '註冊失敗' : '登入失敗',
+        json?.message || json?.error || `伺服器回應錯誤 (${res.status})`
+      );
+    } catch (_) {
+      Alert.alert('連線失敗', '無法連線至伺服器，請稍後再試或改用訪客登入');
+    } finally {
+      setAuthLoading(false);
+    }
   };
 
-  const handleGuestLogin = () => {
+  const handleGuestLogin = async () => {
+    const deviceId = await getDeviceId();
     completeLogin({
-      id: `guest_${Date.now()}`,
+      id: deviceId,
+      user_key: deviceId,
       name: '訪客旅人',
       isGuest: true,
       provider: 'guest',
@@ -194,7 +301,7 @@ export default function LoginScreen({ navigation, onLoginSuccess }: Props) {
           <TouchableOpacity
             style={styles.googleBtn}
             onPress={handleGooglePress}
-            disabled={!request || googleLoading}
+            disabled={googleLoading}
             activeOpacity={0.85}
           >
             {googleLoading ? (
@@ -202,7 +309,7 @@ export default function LoginScreen({ navigation, onLoginSuccess }: Props) {
             ) : (
               <>
                 <Ionicons name="logo-google" size={18} color="#DB4437" />
-                <Text style={styles.googleBtnText}>使用 Google 帳號繼續</Text>
+                <Text style={styles.googleBtnText}>使用 Google 帳號繼續（僅限正式版）</Text>
               </>
             )}
           </TouchableOpacity>
@@ -223,7 +330,7 @@ export default function LoginScreen({ navigation, onLoginSuccess }: Props) {
           />
           <TextInput
             style={styles.input}
-            placeholder="密碼"
+            placeholder="密碼（至少 4 碼）"
             placeholderTextColor="#8e8e8e"
             secureTextEntry
             value={password}
@@ -231,10 +338,18 @@ export default function LoginScreen({ navigation, onLoginSuccess }: Props) {
           />
 
           <TouchableOpacity
-            style={[styles.loginBtn, (!account && !password) && styles.loginBtnDisabled]}
+            style={[
+              styles.loginBtn,
+              (!account.trim() || password.length < 4 || authLoading) && styles.loginBtnDisabled,
+            ]}
             onPress={handleSubmit}
+            disabled={authLoading}
           >
-            <Text style={styles.loginBtnText}>{isSignUp ? '註冊' : '登入'}</Text>
+            {authLoading ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <Text style={styles.loginBtnText}>{isSignUp ? '註冊' : '登入'}</Text>
+            )}
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.guestBtn} onPress={handleGuestLogin}>
@@ -242,7 +357,10 @@ export default function LoginScreen({ navigation, onLoginSuccess }: Props) {
           </TouchableOpacity>
 
           {!isSignUp && (
-            <TouchableOpacity style={{ marginTop: 14 }}>
+            <TouchableOpacity
+              style={{ marginTop: 14 }}
+              onPress={() => Alert.alert('忘記密碼', '請聯繫專題管理員重設，或使用訪客快速體驗。')}
+            >
               <Text style={styles.forgotText}>忘記密碼？</Text>
             </TouchableOpacity>
           )}
@@ -294,7 +412,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
@@ -304,7 +422,7 @@ const styles = StyleSheet.create({
   googleBtnText: {
     color: '#1E293B',
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: 13,
   },
   dividerRow: { flexDirection: 'row', alignItems: 'center', width: '100%', marginVertical: 18 },
   line: { flex: 1, height: 1, backgroundColor: '#dbdbdb' },

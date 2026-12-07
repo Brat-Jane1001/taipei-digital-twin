@@ -45,9 +45,9 @@ export default function TripViewerScreen({ navigation, route }) {
         ts: Date.now(),
       },
     };
-    const hasMap = navigation.getState().routes.some(r => r.name === 'Map');
-    if (hasMap && typeof navigation.popTo === 'function') navigation.popTo('Map', params);
-    else navigation.navigate('Map', params);
+    const hasMap = navigation.getState().routes.some(r => r.name === 'MainExplore');
+    if (hasMap && typeof navigation.popTo === 'function') navigation.popTo('MainExplore', params);
+    else navigation.navigate('MainExplore', params);
   };
 
   const goBack = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Home'));

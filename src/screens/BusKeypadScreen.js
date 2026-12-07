@@ -1,7 +1,5 @@
 /**
- * BusKeypadScreen.js - 純白現代公車路線查詢
- * 1. 自動依據使用者當前 GPS 抓取距離最近的上車站牌與經過路線即時到站時間（TDX）
- * 2. 支援雙北公車路線輸入與即時搜尋建議，選定後切回 3D 地圖每 15 秒追蹤該路線全部車輛
+ * BusKeypadScreen.js - 純白現代公車路線查詢（支援多語系 ＋ 關 DEMO 在台南實測附近站牌）
  */
 
 import React, { useEffect, useState, useMemo } from 'react';
@@ -17,7 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import useUserLocation from '../hooks/useUserLocation';
-import { DEMO_TAIPEI_STATION } from '../store/appStore';
+import { useAppStore, DEMO_TAIPEI_STATION } from '../store/appStore';
 import BusService from '../services/BusService';
 
 const PREFIX_KEYS = [
@@ -37,8 +35,73 @@ const NUM_ROWS = [
   ['重設', '0', '⌫'],
 ];
 
+const BUS_UI_I18N = {
+  'zh-TW': {
+    taipei: '台北市公車',
+    newTaipei: '新北市公車',
+    taipeiShort: '台北市',
+    newTaipeiShort: '新北市',
+    searching: '正在搜尋最近公車站牌…',
+    nearest: (name, m, isLocalTainan) =>
+      `${isLocalTainan ? '台南最近站牌' : '最近站牌'}：${name}（步行約 ${m}m）`,
+    none: '附近 500m 內無公車站牌',
+    placeholder: '請使用下方鍵盤輸入路線',
+    matchedLabel: '符合路線（點擊直接在地圖追蹤）',
+    tapToTrack: '點擊即時追蹤',
+    submit: (r) => (r ? `在地圖上追蹤「${r}」公車動態` : '請先輸入公車路線號碼'),
+    clear: '清除重填',
+  },
+  'en-US': {
+    taipei: 'Taipei Bus',
+    newTaipei: 'New Taipei Bus',
+    taipeiShort: 'Taipei',
+    newTaipeiShort: 'New Taipei',
+    searching: 'Finding nearest bus stop…',
+    nearest: (name, m, isLocalTainan) =>
+      `${isLocalTainan ? 'Tainan Stop' : 'Nearest'}: ${name} (${m}m walk)`,
+    none: 'No bus stops found within 500m',
+    placeholder: 'Use the keypad below to enter a route',
+    matchedLabel: 'Matching routes (tap to track on map)',
+    tapToTrack: 'Tap to track live',
+    submit: (r) => (r ? `Track Bus "${r}" on 3D Map` : 'Enter a bus route number'),
+    clear: 'Clear',
+  },
+  'ja-JP': {
+    taipei: '台北市バス',
+    newTaipei: '新北市バス',
+    taipeiShort: '台北市',
+    newTaipeiShort: '新北市',
+    searching: '最寄りのバス停を検索中…',
+    nearest: (name, m, isLocalTainan) =>
+      `${isLocalTainan ? '台南最寄り' : '最寄り'}：${name}（徒歩約 ${m}m）`,
+    none: '周囲 500m 以内にバス停がありません',
+    placeholder: '下のキーパッドで路線番号を入力',
+    matchedLabel: '一致する路線（タップして地図で追跡）',
+    tapToTrack: 'タップして追跡',
+    submit: (r) => (r ? `「${r}」を 3D マップで追跡` : '路線番号を入力してください'),
+    clear: 'クリア',
+  },
+  'ko-KR': {
+    taipei: '타이베이 시내버스',
+    newTaipei: '신베이 시내버스',
+    taipeiShort: '타이베이',
+    newTaipeiShort: '신베이',
+    searching: '가장 가까운 정류장 검색 중…',
+    nearest: (name, m, isLocalTainan) =>
+      `${isLocalTainan ? '타이난 정류장' : '최근접 정류장'}: ${name} (도보 약 ${m}m)`,
+    none: '반경 500m 내 버스 정류장이 없습니다',
+    placeholder: '아래 키패드로 노선 번호를 입력하세요',
+    matchedLabel: '일치하는 노선 (탭하여 지도에서 추적)',
+    tapToTrack: '실시간 추적',
+    submit: (r) => (r ? `"${r}" 실시간 위치 지도 보기` : '버스 노선 번호를 입력하세요'),
+    clear: '지우기',
+  },
+};
+
 export default function BusKeypadScreen({ navigation }) {
-  const { coords } = useUserLocation();
+  const { coords, isDemo } = useUserLocation();
+  const { language, t } = useAppStore();
+  const ui = BUS_UI_I18N[language] || BUS_UI_I18N['zh-TW'];
 
   const safeCoords = useMemo(() => {
     if (coords && Number.isFinite(coords.latitude) && Number.isFinite(coords.longitude)) {
@@ -48,17 +111,17 @@ export default function BusKeypadScreen({ navigation }) {
       latitude: DEMO_TAIPEI_STATION.latitude,
       longitude: DEMO_TAIPEI_STATION.longitude,
     };
-  }, [coords]);
+  }, [coords?.latitude, coords?.longitude]);
 
   const [city, setCity] = useState('Taipei'); // 'Taipei' | 'NewTaipei'
   const [routeText, setRouteText] = useState('');
-
-  // TDX 雙北路線快取（用於輸入即時過濾起訖站）
   const [allRoutes, setAllRoutes] = useState([]);
-
-  // 距離使用者最近的上車站牌與經過路線
   const [nearbyStopInfo, setNearbyStopInfo] = useState(null);
   const [loadingNearby, setLoadingNearby] = useState(false);
+
+  // 非 DEMO 且實際 GPS 位於北台灣以外（例如台南）時，自動查 Tainan 驗證真實 GPS 附近站牌
+  const isLocalTainan = !isDemo && safeCoords.latitude < 24.5;
+  const nearbyQueryCity = isLocalTainan ? 'Tainan' : city;
 
   useEffect(() => {
     BusService.getRoutes()
@@ -72,7 +135,7 @@ export default function BusKeypadScreen({ navigation }) {
   useEffect(() => {
     let cancelled = false;
     setLoadingNearby(true);
-    BusService.getNearbyStopArrivals(city, safeCoords.latitude, safeCoords.longitude)
+    BusService.getNearbyStopArrivals(nearbyQueryCity, safeCoords.latitude, safeCoords.longitude)
       .then((info) => {
         if (!cancelled) setNearbyStopInfo(info);
       })
@@ -86,7 +149,7 @@ export default function BusKeypadScreen({ navigation }) {
     return () => {
       cancelled = true;
     };
-  }, [city, latKey, lngKey]);
+  }, [nearbyQueryCity, latKey, lngKey]);
 
   const matchedRoutes = routeText.trim()
     ? allRoutes
@@ -137,7 +200,7 @@ export default function BusKeypadScreen({ navigation }) {
         <TouchableOpacity style={styles.backBtn} onPress={goBack}>
           <Ionicons name="chevron-back" size={22} color="#0F172A" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>公車動態查詢</Text>
+        <Text style={styles.headerTitle}>{t.busScreenTitle}</Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -153,7 +216,7 @@ export default function BusKeypadScreen({ navigation }) {
             onPress={() => setCity('Taipei')}
           >
             <Text style={[styles.segmentText, city === 'Taipei' && styles.segmentTextActive]}>
-              台北市公車
+              {ui.taipei}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -161,22 +224,26 @@ export default function BusKeypadScreen({ navigation }) {
             onPress={() => setCity('NewTaipei')}
           >
             <Text style={[styles.segmentText, city === 'NewTaipei' && styles.segmentTextActive]}>
-              新北市公車
+              {ui.newTaipei}
             </Text>
           </TouchableOpacity>
         </View>
 
-        {/* TDX 即時定位：距離你最近的上車站牌與經過路線 */}
+        {/* TDX 即時定位：距離最近的上車站牌與經過路線 */}
         <View style={styles.nearbyCard}>
           <View style={styles.nearbyHeader}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
               <Ionicons name="navigate" size={15} color="#2563EB" />
               <Text style={styles.nearbyTitle} numberOfLines={1}>
                 {loadingNearby
-                  ? '正在搜尋最近公車站牌…'
+                  ? ui.searching
                   : nearbyStopInfo
-                  ? `最近站牌：${nearbyStopInfo.stopName}（步行約 ${nearbyStopInfo.distanceMeters}m）`
-                  : '附近 500m 內無該市公車站牌'}
+                  ? ui.nearest(
+                      nearbyStopInfo.stopName,
+                      nearbyStopInfo.distanceMeters,
+                      isLocalTainan
+                    )
+                  : ui.none}
               </Text>
             </View>
             {loadingNearby && <ActivityIndicator size="small" color="#2563EB" />}
@@ -194,7 +261,7 @@ export default function BusKeypadScreen({ navigation }) {
                   style={styles.arrivalChip}
                   onPress={() => {
                     setRouteText(rt.routeName);
-                    handleSearch(rt.routeName, city);
+                    handleSearch(rt.routeName, nearbyQueryCity);
                   }}
                 >
                   <Text style={styles.arrivalRoute}>{rt.routeName}</Text>
@@ -218,12 +285,12 @@ export default function BusKeypadScreen({ navigation }) {
             <View style={styles.cityTag}>
               <Ionicons name="bus" size={13} color="#2563EB" />
               <Text style={styles.cityTagText}>
-                {city === 'Taipei' ? '台北市' : '新北市'}
+                {city === 'Taipei' ? ui.taipeiShort : ui.newTaipeiShort}
               </Text>
             </View>
             {routeText.length > 0 && (
               <TouchableOpacity onPress={() => setRouteText('')}>
-                <Text style={styles.clearLink}>清除重填</Text>
+                <Text style={styles.clearLink}>{ui.clear}</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -232,16 +299,16 @@ export default function BusKeypadScreen({ navigation }) {
             <Text
               style={[
                 styles.routeBigText,
-                !routeText && { color: '#94A3B8', fontSize: 20, fontWeight: '600' },
+                !routeText && { color: '#94A3B8', fontSize: 18, fontWeight: '600' },
               ]}
             >
-              {routeText || '請使用下方鍵盤輸入路線'}
+              {routeText || ui.placeholder}
             </Text>
           </View>
 
           {matchedRoutes.length > 0 && (
             <>
-              <Text style={styles.quickSectionLabel}>符合路線（點擊直接在地圖追蹤）</Text>
+              <Text style={styles.quickSectionLabel}>{ui.matchedLabel}</Text>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -258,7 +325,7 @@ export default function BusKeypadScreen({ navigation }) {
                   >
                     <Text style={styles.quickChipName}>{item.name}</Text>
                     <Text style={styles.quickChipDesc} numberOfLines={1}>
-                      {item.from && item.to ? `${item.from} ⇄ ${item.to}` : '點擊即時追蹤'}
+                      {item.from && item.to ? `${item.from} ⇄ ${item.to}` : ui.tapToTrack}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -314,11 +381,7 @@ export default function BusKeypadScreen({ navigation }) {
             onPress={() => handleSearch()}
           >
             <Ionicons name="map-outline" size={18} color="#FFFFFF" />
-            <Text style={styles.submitBtnText}>
-              {routeText.trim()
-                ? `在地圖上追蹤「${routeText.trim()}」公車動態`
-                : '請先輸入公車路線號碼'}
-            </Text>
+            <Text style={styles.submitBtnText}>{ui.submit(routeText.trim())}</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -462,7 +525,13 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   prefixRow: { gap: 8, paddingBottom: 12 },
-  prefixPill: { paddingHorizontal: 15, paddingVertical: 9, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  prefixPill: {
+    paddingHorizontal: 15,
+    paddingVertical: 9,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   prefixText: { fontSize: 14, fontWeight: '800' },
   numGrid: { gap: 8, marginBottom: 14 },
   numRow: { flexDirection: 'row', gap: 8 },

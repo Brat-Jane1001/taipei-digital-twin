@@ -20,6 +20,100 @@ import useUserLocation from '../hooks/useUserLocation';
 import { useAppStore, DEMO_TAIPEI_STATION } from '../store/appStore';
 
 const BACKEND_BASE_URL = 'https://tpdgt.onrender.com';
+const MEETUP_UI_I18N = {
+  'zh-TW': {
+    title: '社群揪團 Meetup',
+    basePrefix: '目前基準：',
+    demoPlace: 'DEMO · 台北車站',
+    create: '發起揪團',
+    tabApproved: '已上架活動（同步地圖）',
+    tabPending: '待後台審核',
+    emptyPending: '目前沒有待審核的揪團',
+    emptyApproved: '目前尚無已上架的揪團活動',
+    emptySub: '點擊右上角「發起揪團」並搜尋集合地點即可建立活動',
+    badgePending: '⏳ 已送出 · 等待後台管理員審核',
+    badgeApproved: '已核准 · 地圖公開中',
+    distLabel: (d) => `距您 ${d}`,
+    memberMeta: (cur, max, host) => `${cur} / ${max} 人 · 主揪 ${host}`,
+    defaultDesc: '歡迎一起輕鬆交流認識新朋友！',
+    hostBtn: '我是主揪',
+    joinedBtn: '已報名參加',
+    joinBtn: '報名參加',
+    navBtn: '地圖導航前往',
+    cancelPending: '撤回審核申請',
+    modalTitle: '發起線下揪團 Meetup',
+    submit: '送出審核（核准後顯示於地圖）',
+  },
+  'en-US': {
+    title: 'Community Meetups',
+    basePrefix: 'Anchor: ',
+    demoPlace: 'DEMO · Taipei Main Station',
+    create: 'Host',
+    tabApproved: 'Published (On Map)',
+    tabPending: 'Pending Review',
+    emptyPending: 'No pending meetups',
+    emptyApproved: 'No published meetups yet',
+    emptySub: 'Tap "Host" above and search a meeting point to create one',
+    badgePending: '⏳ Pending Admin Review',
+    badgeApproved: 'Approved · Live on Map',
+    distLabel: (d) => `${d} away`,
+    memberMeta: (cur, max, host) => `${cur} / ${max} · Host: ${host}`,
+    defaultDesc: 'Join us for a relaxed hangout and meet new friends!',
+    hostBtn: 'Hosting',
+    joinedBtn: 'Joined',
+    joinBtn: 'Join Meetup',
+    navBtn: 'Navigate',
+    cancelPending: 'Cancel Request',
+    modalTitle: 'Host a Meetup',
+    submit: 'Submit for Review',
+  },
+  'ja-JP': {
+    title: '街歩きミートアップ',
+    basePrefix: '現在基準：',
+    demoPlace: 'DEMO · 台北駅',
+    create: '募集する',
+    tabApproved: '公開中（マップ連携）',
+    tabPending: '審査待ち',
+    emptyPending: '審査待ちの募集はありません',
+    emptyApproved: '公開中のイベントはまだありません',
+    emptySub: '右上の「募集する」から集合場所を検索して作成できます',
+    badgePending: '⏳ 管理者審査待ち',
+    badgeApproved: '承認済 · マップ公開中',
+    distLabel: (d) => `現在地から ${d}`,
+    memberMeta: (cur, max, host) => `${cur} / ${max} 名 · 主催 ${host}`,
+    defaultDesc: '気軽に交流して新しい友達を作りましょう！',
+    hostBtn: '主催者',
+    joinedBtn: '参加済み',
+    joinBtn: '参加する',
+    navBtn: 'マップで案内',
+    cancelPending: '申請を取り消す',
+    modalTitle: '新しいミートアップを募集',
+    submit: '審査に送信する',
+  },
+  'ko-KR': {
+    title: '커뮤니티 동행 모임',
+    basePrefix: '기준 위치: ',
+    demoPlace: 'DEMO · 타이베이역',
+    create: '모임 만들기',
+    tabApproved: '공개된 모임 (지도 연동)',
+    tabPending: '승인 대기',
+    emptyPending: '승인 대기 중인 모임이 없습니다',
+    emptyApproved: '공개된 모임이 아직 없습니다',
+    emptySub: '우측 상단 "모임 만들기"에서 장소를 검색해 개설해 보세요',
+    badgePending: '⏳ 관리자 승인 대기 중',
+    badgeApproved: '승인됨 · 지도 공개 중',
+    distLabel: (d) => `${d} 거리`,
+    memberMeta: (cur, max, host) => `${cur} / ${max}명 · 호스트 ${host}`,
+    defaultDesc: '편하게 교류하고 새로운 친구를 만나보세요!',
+    hostBtn: '호스트',
+    joinedBtn: '참여 완료',
+    joinBtn: '참여하기',
+    navBtn: '길안내',
+    cancelPending: '신청 취소',
+    modalTitle: '새 모임 만들기',
+    submit: '승인 요청 제출',
+  },
+};
 
 // 大台北常見集合地標內建快取（保證零網路延遲、Render 休眠或未更新時也能秒出下拉選單）
 const TAIPEI_PRESET_PLACES = [
@@ -175,7 +269,8 @@ async function geocodeTaiwanPlace(query, proximityCoords) {
 
 export default function MeetupsScreen({ navigation }) {
   const { coords, label: placeLabel, isDemo } = useUserLocation();
-  const { userProfile } = useAppStore();
+  const { userProfile, language } = useAppStore();
+  const ui = MEETUP_UI_I18N[language] || MEETUP_UI_I18N['zh-TW'];
 
   const safeCoords = useMemo(() => {
     if (coords && Number.isFinite(coords.latitude) && Number.isFinite(coords.longitude)) {
@@ -185,7 +280,7 @@ export default function MeetupsScreen({ navigation }) {
       latitude: DEMO_TAIPEI_STATION.latitude,
       longitude: DEMO_TAIPEI_STATION.longitude,
     };
-  }, [coords]);
+  }, [coords?.latitude, coords?.longitude]);
 
   const [approvedMeetups, setApprovedMeetups] = useState([]);
   const [myMeetups, setMyMeetups] = useState([]);
@@ -224,19 +319,18 @@ export default function MeetupsScreen({ navigation }) {
     }, [loadMeetups])
   );
 
-  // 輸入地點立刻顯示內建地標 + 非同步補全全台地址
+// 輸入地點立刻顯示內建地標 + 非同步補全全台地址
   useEffect(() => {
     const q = locationQuery.trim();
     if (!modalVisible || !q) {
-      setPlaceSuggestions([]);
+      setPlaceSuggestions((prev) => (prev.length ? [] : prev));
       return;
     }
     if (selectedPlace && (q === selectedPlace.name || q === selectedPlace.fullAddress)) {
-      setPlaceSuggestions([]);
+      setPlaceSuggestions((prev) => (prev.length ? [] : prev));
       return;
     }
 
-    // 立即先顯示本地匹配的熱門地標（零延遲彈出下拉選單）
     const instantHits = matchLocalPresets(q);
     if (instantHits.length > 0) {
       setPlaceSuggestions(instantHits);
@@ -260,7 +354,7 @@ export default function MeetupsScreen({ navigation }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [locationQuery, selectedPlace, modalVisible, safeCoords]);
+  }, [locationQuery, selectedPlace, modalVisible, safeCoords.latitude, safeCoords.longitude]);
 
   const enrichItem = useCallback(
     (item) => {
@@ -394,15 +488,15 @@ export default function MeetupsScreen({ navigation }) {
         >
           <Ionicons name="chevron-back" size={20} color="#0F172A" />
         </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>社群揪團 Meetup</Text>
+          <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle}>{ui.title}</Text>
           <Text style={styles.headerSub}>
-            目前基準：{isDemo ? 'DEMO · 台北車站' : placeLabel || '即時定位'}
+            {ui.basePrefix}{isDemo ? ui.demoPlace : placeLabel || 'GPS'}
           </Text>
         </View>
         <TouchableOpacity style={styles.createBtn} onPress={() => setModalVisible(true)}>
           <Ionicons name="add" size={18} color="#FFFFFF" />
-          <Text style={styles.createBtnText}>發起揪團</Text>
+          <Text style={styles.createBtnText}>{ui.create}</Text>
         </TouchableOpacity>
       </View>
 
@@ -412,7 +506,7 @@ export default function MeetupsScreen({ navigation }) {
           onPress={() => setActiveTab('approved')}
         >
           <Text style={[styles.tabText, activeTab === 'approved' && styles.tabTextActive]}>
-            已上架活動（同步地圖）
+            {ui.tabApproved}
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -420,7 +514,7 @@ export default function MeetupsScreen({ navigation }) {
           onPress={() => setActiveTab('pending')}
         >
           <Text style={[styles.tabText, activeTab === 'pending' && styles.tabTextActive]}>
-            待後台審核 ({pendingList.length})
+            {ui.tabPending} ({pendingList.length})
           </Text>
         </TouchableOpacity>
       </View>
@@ -432,10 +526,10 @@ export default function MeetupsScreen({ navigation }) {
       ) : displayedList.length === 0 ? (
         <View style={styles.centerBox}>
           <Ionicons name="people-outline" size={44} color="#94A3B8" />
-          <Text style={styles.emptyTitle}>
-            {activeTab === 'pending' ? '目前沒有待審核的揪團' : '目前尚無已上架的揪團活動'}
-          </Text>
-          <Text style={styles.emptySub}>點擊右上角「發起揪團」並搜尋集合地點即可建立活動</Text>
+            <Text style={styles.emptyTitle}>
+              {activeTab === 'pending' ? ui.emptyPending : ui.emptyApproved}
+            </Text>
+            <Text style={styles.emptySub}>{ui.emptySub}</Text>
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.listContent}>
@@ -444,15 +538,18 @@ export default function MeetupsScreen({ navigation }) {
               <View style={styles.cardTopRow}>
                 <View style={styles.statusBadge}>
                   <Text style={styles.statusBadgeText}>
-                    {item.status === 'pending' ? '⏳ 已送出 · 等待後台管理員審核' : '已核准 · 地圖公開中'}
+                    {item.status === 'pending' ? ui.badgePending : ui.badgeApproved}
                   </Text>
                 </View>
-                <Text style={styles.distanceText}>距您 {item.distanceLabel}</Text>
+                <Text style={styles.distanceText}>{ui.distLabel(item.distanceLabel)}</Text>
               </View>
 
               <Text style={styles.cardTitle}>{item.title}</Text>
-              <Text style={styles.cardDesc}>{item.description}</Text>
-
+              <Text style={styles.cardDesc}>
+                {item.description === '歡迎一起輕鬆交流認識新朋友！'
+                  ? ui.defaultDesc
+                  : item.description}
+              </Text>
               <View style={styles.metaList}>
                 <View style={styles.metaItem}>
                   <Ionicons name="location-outline" size={14} color="#2563EB" />
@@ -465,42 +562,46 @@ export default function MeetupsScreen({ navigation }) {
                 <View style={styles.metaItem}>
                   <Ionicons name="people-outline" size={14} color="#2563EB" />
                   <Text style={styles.metaText}>
-                    {item.member_count || 1} / {item.max_people || 6} 人 · 主揪 {item.host_name || '玩家'}
+                    {ui.memberMeta(
+                      item.member_count || 1,
+                      item.max_people || 6,
+                      item.host_name || 'Host'
+                    )}
                   </Text>
                 </View>
               </View>
 
               <View style={styles.actionRow}>
-                {item.status === 'pending' ? (
-                  <TouchableOpacity
-                    style={styles.joinBtn}
-                    onPress={() => handleCancelPending(item)}
-                  >
-                    <Ionicons name="close-circle-outline" size={16} color="#DC2626" />
-                    <Text style={[styles.joinBtnText, { color: '#DC2626' }]}>撤回審核申請</Text>
-                  </TouchableOpacity>
-                ) : (
-                  <>
+                  {item.status === 'pending' ? (
                     <TouchableOpacity
                       style={styles.joinBtn}
-                      onPress={() => handleJoinMeetup(item)}
-                      disabled={item.joined || item.is_host}
+                      onPress={() => handleCancelPending(item)}
                     >
-                      <Ionicons name="hand-right-outline" size={15} color="#2563EB" />
-                      <Text style={styles.joinBtnText}>
-                        {item.is_host ? '我是主揪' : item.joined ? '已報名參加' : '報名參加'}
-                      </Text>
+                      <Ionicons name="close-circle-outline" size={16} color="#DC2626" />
+                      <Text style={[styles.joinBtnText, { color: '#DC2626' }]}>{ui.cancelPending}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.navBtn}
-                      onPress={() => handleNavigateToMeetup(item)}
-                    >
-                      <Ionicons name="navigate" size={14} color="#FFFFFF" />
-                      <Text style={styles.navBtnText}>地圖導航前往</Text>
-                    </TouchableOpacity>
-                  </>
-                )}
-              </View>
+                  ) : (
+                    <>
+                      <TouchableOpacity
+                        style={styles.joinBtn}
+                        onPress={() => handleJoinMeetup(item)}
+                        disabled={item.joined || item.is_host}
+                      >
+                        <Ionicons name="hand-right-outline" size={15} color="#2563EB" />
+                        <Text style={styles.joinBtnText}>
+                          {item.is_host ? ui.hostBtn : item.joined ? ui.joinedBtn : ui.joinBtn}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.navBtn}
+                        onPress={() => handleNavigateToMeetup(item)}
+                      >
+                        <Ionicons name="navigate" size={14} color="#FFFFFF" />
+                        <Text style={styles.navBtnText}>{ui.navBtn}</Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
+                </View>
             </View>
           ))}
         </ScrollView>
@@ -513,7 +614,7 @@ export default function MeetupsScreen({ navigation }) {
         >
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>發起線下揪團 Meetup</Text>
+              <Text style={styles.modalTitle}>{ui.modalTitle}</Text>
               <TouchableOpacity onPress={() => setModalVisible(false)}>
                 <Ionicons name="close" size={22} color="#64748B" />
               </TouchableOpacity>
@@ -624,7 +725,7 @@ export default function MeetupsScreen({ navigation }) {
                 disabled={submitting}
               >
                 <Text style={styles.submitBtnText}>
-                  {submitting ? '送出中...' : '送出審核（核准後顯示於地圖）'}
+                  {submitting ? '...' : ui.submit}
                 </Text>
               </TouchableOpacity>
             </ScrollView>

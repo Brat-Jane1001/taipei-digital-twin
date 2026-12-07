@@ -1,5 +1,5 @@
 /**
- * MapScreen.js - 3D 城市探索地圖（純白極簡 MapLibre + 藍色小人 + Apple Maps 級真實道路動態導航 + Meetup 標記 + 按需公車全班次標記）
+ * MapScreen.js - 3D 城市探索地圖（右側工具列 + 2D/3D 切換 + 公車車輛與站牌點擊彈窗 + 多語系動態導航）
  */
 
 import React, {
@@ -18,10 +18,10 @@ import {
   Platform,
 } from 'react-native';
 import { WebView } from 'react-native-webview';
-import * as Speech from 'expo-speech';
 import { Ionicons } from '@expo/vector-icons';
-import { useAppStore, DEMO_TAIPEI_STATION } from '../store/appStore';
+import { useAppStore, speakSiriStyle, DEMO_TAIPEI_STATION } from '../store/appStore';
 import useUserLocation from '../hooks/useUserLocation';
+import BusService from '../services/BusService';
 
 const MAPBOX_TOKEN =
   'pk.eyJ1IjoiY29vbGVzdDEwMDEiLCJhIjoiY21uYmY2cnNpMHRiaDJxcTI4NHRmbnB2MSJ9.wFN8MhodEVQ04Rp17A4V8A';
@@ -93,10 +93,24 @@ const MAP_HTML = `
       background: #F59E0B; color: #0F172A; font-weight: 800; font-size: 11px;
       padding: 4px 8px; border-radius: 12px; border: 2px solid #FFFFFF;
       box-shadow: 0 2px 6px rgba(245,158,11,0.45); white-space: nowrap;
+      display: flex; align-items: center; gap: 3px;
     }
     .bus-pin.return {
       background: #0EA5E9; color: #FFFFFF;
       box-shadow: 0 2px 6px rgba(14,165,233,0.45);
+    }
+    .bus-stop-dot {
+      width: 14px; height: 14px; border-radius: 50%;
+      background: #F59E0B; border: 2.5px solid #FFFFFF;
+      box-shadow: 0 2px 5px rgba(15,23,42,0.35);
+      cursor: pointer;
+    }
+    .bus-stop-dot.return {
+      background: #0EA5E9;
+    }
+    .maplibregl-popup-content {
+      border-radius: 12px; padding: 8px 10px; font-family: -apple-system, sans-serif;
+      box-shadow: 0 4px 12px rgba(15,23,42,0.2);
     }
     .user-person-wrap {
       display: flex;
@@ -136,14 +150,15 @@ const MAP_HTML = `
   <script>
     let currentUserLng = ${FALLBACK_USER_POS.lng};
     let currentUserLat = ${FALLBACK_USER_POS.lat};
+    let busStopsVisible = true;
 
     const map = new maplibregl.Map({
       container: 'map',
-      style: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+      style: 'https://tiles.openfreemap.org/styles/positron',
       center: [currentUserLng, currentUserLat],
-      zoom: 14.5,
-      pitch: 45,
-      bearing: -12,
+      zoom: 15.3,
+      pitch: 58,
+      bearing: -15,
       attributionControl: false
     });
 
@@ -155,6 +170,7 @@ const MAP_HTML = `
     let eventMarkers = [];
     let meetupMarkers = [];
     let busMarkers = [];
+    let busStopMarkers = [];
 
     function clearDynamicLayers() {
       activeMarkers.forEach(m => m.remove());
@@ -167,6 +183,17 @@ const MAP_HTML = `
     function clearBusMarkers() {
       busMarkers.forEach(m => m.remove());
       busMarkers = [];
+    }
+
+    function clearBusStopMarkers() {
+      busStopMarkers.forEach(m => m.remove());
+      busStopMarkers = [];
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, s => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[s]));
     }
 
     map.on('load', () => {
@@ -196,21 +223,39 @@ const MAP_HTML = `
           break;
         }
       }
-      if (map.getSource('carto')) {
-        map.addLayer({
-          id: '3d-buildings',
-          source: 'carto',
-          'source-layer': 'building',
-          type: 'fill-extrusion',
-          minzoom: 14,
-          paint: {
-            'fill-extrusion-color': '#DCE4EE',
-            'fill-extrusion-height': ['get', 'render_height'],
-            'fill-extrusion-base': ['get', 'render_min_height'],
-            'fill-extrusion-opacity': 0.72
-          }
-        }, labelLayerId);
-      }
+      const sources = map.getStyle().sources || {};
+   const vecSourceId = Object.keys(sources).find(k => sources[k] && sources[k].type === 'vector');
+    if (vecSourceId) {
+      map.addLayer({
+        id: '3d-buildings',
+        source: vecSourceId,
+        'source-layer': 'building',
+        type: 'fill-extrusion',
+        minzoom: 13.5,
+        paint: {
+          'fill-extrusion-color': [
+            'interpolate', ['linear'],
+            ['coalesce', ['get', 'render_height'], ['get', 'height'], 18],
+            0, '#E2E8F0',
+            40, '#CBD5E1',
+            120, '#93C5FD',
+            300, '#60A5FA'
+          ],
+          'fill-extrusion-height': [
+            'interpolate', ['linear'], ['zoom'],
+            13.5, 0,
+            14.2, ['coalesce', ['get', 'render_height'], ['get', 'height'], 18]
+          ],
+          'fill-extrusion-base': [
+            'interpolate', ['linear'], ['zoom'],
+            13.5, 0,
+            14.2, ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0]
+          ],
+          'fill-extrusion-opacity': 0.82,
+          'fill-extrusion-vertical-gradient': true
+        }
+      }, labelLayerId);
+    }
 
       window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MAP_READY' }));
     });
@@ -233,11 +278,19 @@ const MAP_HTML = `
         if (cmd.shouldFly) {
           map.flyTo({
             center: [currentUserLng, currentUserLat],
-            zoom: 15.2,
-            pitch: 45,
-            duration: 900
+            zoom: cmd.zoom || 15.5,
+            pitch: typeof cmd.pitch === 'number' ? cmd.pitch : map.getPitch(),
+            duration: 850
           });
         }
+      }
+
+      if (cmd.type === 'SET_PITCH') {
+        map.easeTo({
+          pitch: Number(cmd.pitch || 0),
+          bearing: Number(cmd.pitch || 0) > 0 ? -12 : 0,
+          duration: 500
+        });
       }
 
       if (cmd.type === 'FLY_TO') {
@@ -256,7 +309,7 @@ const MAP_HTML = `
         map.flyTo({
           center: [Number(cmd.lng), Number(cmd.lat)],
           zoom: cmd.zoom || 16,
-          pitch: 50,
+          pitch: map.getPitch(),
           duration: 800
         });
       }
@@ -353,6 +406,16 @@ const MAP_HTML = `
         clearDynamicLayers();
       }
 
+      if (cmd.type === 'CLEAR_ALL_OVERLAYS') {
+        clearDynamicLayers();
+        clearBusMarkers();
+        clearBusStopMarkers();
+        if (searchMarker) {
+          searchMarker.remove();
+          searchMarker = null;
+        }
+      }
+
       if (cmd.type === 'SET_EVENTS') {
         eventMarkers.forEach(m => m.remove());
         eventMarkers = [];
@@ -399,7 +462,9 @@ const MAP_HTML = `
           const el = document.createElement('div');
           el.className = b.d === 1 ? 'bus-pin return' : 'bus-pin';
           const dirText = b.d === 1 ? '返' : '去';
-          el.innerText = '🚌 ' + routeName + ' (' + dirText + ') ' + (b.id || '');
+          const heading = Number.isFinite(Number(b.azimuth)) ? Number(b.azimuth) : 0;
+          el.innerHTML = '<span>🚌 ' + escapeHtml(routeName) + ' (' + dirText + ') ' + escapeHtml(b.id || '') + '</span>' +
+            '<span style="display:inline-block;transform:rotate(' + heading + 'deg);font-size:10px;">▲</span>';
           const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
             .setLngLat([bLng, bLat])
             .addTo(map);
@@ -415,8 +480,59 @@ const MAP_HTML = `
         }
       }
 
+      if (cmd.type === 'SET_BUS_STOPS') {
+        clearBusStopMarkers();
+        const routeName = cmd.routeName || '';
+        const list = cmd.stops || [];
+        if (list.length === 0) return;
+
+        const bounds = new maplibregl.LngLatBounds();
+        let validCount = 0;
+
+        list.forEach(s => {
+          const sLat = Number(s.lat);
+          const sLng = Number(s.lng);
+          if (!Number.isFinite(sLat) || !Number.isFinite(sLng)) return;
+          validCount++;
+          bounds.extend([sLng, sLat]);
+
+          const el = document.createElement('div');
+          el.className = s.d === 1 ? 'bus-stop-dot return' : 'bus-stop-dot';
+          el.style.display = busStopsVisible ? 'block' : 'none';
+
+          const dirLabel = s.d === 1 ? '返程' : '去程';
+          const titleLine = routeName ? ('[' + escapeHtml(routeName) + ' ' + dirLabel + '] ' + escapeHtml(s.name)) : escapeHtml(s.name);
+          const popupHtml =
+            '<div style="font-size:12.5px;font-weight:800;color:#0F172A;margin-bottom:2px;">' + titleLine + '</div>' +
+            '<div style="font-size:12px;font-weight:700;color:#2563EB;">⏱ ' + escapeHtml(s.eta || '查詢中') + '</div>';
+
+          const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+            .setLngLat([sLng, sLat])
+            .setPopup(new maplibregl.Popup({ offset: 10 }).setHTML(popupHtml))
+            .addTo(map);
+          busStopMarkers.push(marker);
+        });
+
+        if (cmd.fitBounds && validCount > 0) {
+          map.fitBounds(bounds, {
+            padding: { top: 200, bottom: 180, left: 60, right: 60 },
+            duration: 800,
+            maxZoom: 15
+          });
+        }
+      }
+
+      if (cmd.type === 'TOGGLE_BUS_STOPS') {
+        busStopsVisible = Boolean(cmd.visible);
+        busStopMarkers.forEach(m => {
+          const el = m.getElement();
+          if (el) el.style.display = busStopsVisible ? 'block' : 'none';
+        });
+      }
+
       if (cmd.type === 'CLEAR_BUSES') {
         clearBusMarkers();
+        clearBusStopMarkers();
       }
     };
   </script>
@@ -424,16 +540,18 @@ const MAP_HTML = `
 </html>
 `;
 
-const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
+const MapScreen = forwardRef(function MapScreen({ onNavigationChange, onClearMap }, ref) {
   const webViewRef = useRef(null);
-  const { events, voiceEnabled, voiceVolume } = useAppStore();
+  const { events, voiceEnabled, voiceVolume, language } = useAppStore();
   const { coords, isDemo } = useUserLocation();
 
   const [isMapReady, setIsMapReady] = useState(false);
   const [navTarget, setNavTarget] = useState(null);
-  const [travelMode, setTravelMode] = useState('walk'); // 'walk' | 'drive'
+  const [travelMode, setTravelMode] = useState('walk');
+  const [is3D, setIs3D] = useState(true);
+  const [showBusStops, setShowBusStops] = useState(true);
+  const [hasLoadedBusStops, setHasLoadedBusStops] = useState(false);
 
-  // Apple Maps 級真實道路路線與即時遞減狀態
   const [routesByMode, setRoutesByMode] = useState({ walk: null, drive: null });
   const [currentStepIdx, setCurrentStepIdx] = useState(0);
   const [stepRemainingDist, setStepRemainingDist] = useState(null);
@@ -463,7 +581,6 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
     }
   };
 
-  // 向 Mapbox Directions API 請求真實道路轉彎路線（支援 walking / driving）
   const fetchRealRoadRoute = async (origin, dest, mode) => {
     const profile = mode === 'walk' ? 'walking' : 'driving';
     try {
@@ -491,7 +608,6 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
       }
     } catch (_) {}
 
-    // 離線退回估算
     const meters = Math.max(120, metersBetween(origin.lat, origin.lng, dest.lat, dest.lng) * 1.25);
     const speedMps = mode === 'walk' ? 1.25 : 6.8;
     return {
@@ -517,7 +633,6 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
     };
   };
 
-  // 同步更新藍色小人位置 + 導航中隨人移動即時縮短距離與時間
   useEffect(() => {
     if (!isMapReady) return;
     const modeChanged = prevDemoRef.current !== isDemo;
@@ -548,7 +663,6 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
     }
   }, [isMapReady, events]);
 
-  // 隨使用者移動即時扣除剩餘時間、剩餘距離與下個路口距離（Apple Maps 動態 ETA）
   const updateDynamicProgress = async (pos, activeRoute) => {
     if (!activeRoute?.steps?.length || !navTarget) return;
     const steps = activeRoute.steps;
@@ -570,12 +684,11 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
     if (activeIdx !== currentStepIdx) {
       setCurrentStepIdx(activeIdx);
       if (voiceEnabled && voiceVolume > 0 && steps[activeIdx]?.instruction) {
-        Speech.speak(steps[activeIdx].instruction, { language: 'zh-TW', volume: voiceVolume });
+        speakSiriStyle(steps[activeIdx].instruction, { language, volume: voiceVolume });
       }
     }
 
-    const nextManeuver =
-      steps[activeIdx + 1]?.location || [navTarget.lng, navTarget.lat];
+    const nextManeuver = steps[activeIdx + 1]?.location || [navTarget.lng, navTarget.lat];
     const distToNextTurn = Math.min(
       steps[activeIdx].distance || 0,
       metersBetween(pos.lat, pos.lng, nextManeuver[1], nextManeuver[0])
@@ -595,20 +708,15 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
     setRemainingDistance(remDist);
     setRemainingDuration(remDur);
 
-    // 抵達目的地（25 公尺內）
     const distToGoal = metersBetween(pos.lat, pos.lng, navTarget.lat, navTarget.lng);
     if (distToGoal <= 25) {
       if (voiceEnabled && voiceVolume > 0) {
-        Speech.speak(`已抵達目的地，${navTarget.title}`, {
-          language: 'zh-TW',
-          volume: voiceVolume,
-        });
+        speakSiriStyle(`已抵達目的地，${navTarget.title}`, { language, volume: voiceVolume });
       }
       handleExitNav();
       return;
     }
 
-    // 若偏離原路線超過 80 公尺，自動重算新道路路徑
     if (minStepDist > 80 && !reroutingRef.current) {
       reroutingRef.current = true;
       try {
@@ -662,8 +770,8 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
     });
 
     if (voiceEnabled && voiceVolume > 0 && chosen.steps[0]?.instruction) {
-      Speech.speak(`開始導航，${chosen.steps[0].instruction}`, {
-        language: 'zh-TW',
+      speakSiriStyle(`開始導航，${chosen.steps[0].instruction}`, {
+        language,
         volume: voiceVolume,
       });
     }
@@ -691,10 +799,62 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
     }
   };
 
+  // 右側懸浮工具列動作
+  const handleRecenter = () => {
+    sendToMap({
+      type: 'SET_USER_POS',
+      lat: currentUserPos.lat,
+      lng: currentUserPos.lng,
+      isDemo: Boolean(isDemo),
+      shouldFly: true,
+      zoom: 15.8,
+      pitch: is3D ? 55 : 0,
+    });
+  };
+
+  const handleToggle3D = () => {
+    const next3D = !is3D;
+    setIs3D(next3D);
+    sendToMap({ type: 'SET_PITCH', pitch: next3D ? 60 : 0 });
+  };
+
+  const handleToggleBusStops = async () => {
+    if (!hasLoadedBusStops) {
+      try {
+        const nearbyStops = await BusService.getNearbyStops(
+          currentUserPos.lat,
+          currentUserPos.lng,
+          500,
+          15
+        );
+        if (nearbyStops.length > 0) {
+          setShowBusStops(true);
+          setHasLoadedBusStops(true);
+          sendToMap({ type: 'TOGGLE_BUS_STOPS', visible: true });
+          sendToMap({ type: 'SET_BUS_STOPS', routeName: '周邊站牌', stops: nearbyStops, fitBounds: false });
+          return;
+        }
+      } catch (_) {}
+    }
+
+    const nextVisible = !showBusStops;
+    setShowBusStops(nextVisible);
+    sendToMap({ type: 'TOGGLE_BUS_STOPS', visible: nextVisible });
+  };
+
+  const handleClearOverlays = () => {
+    if (navTarget) handleExitNav();
+    setHasLoadedBusStops(false);
+    sendToMap({ type: 'CLEAR_ALL_OVERLAYS' });
+    onClearMap?.();
+  };
+
   useImperativeHandle(ref, () => ({
     flyTo: (lat, lng, zoom = 16, label = '') => {
       sendToMap({ type: 'FLY_TO', lat, lng, zoom, label });
     },
+
+    recenter: handleRecenter,
 
     startNavigation: (spot) => {
       if (!spot?.lat || !spot?.lng) return;
@@ -736,7 +896,21 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
       });
     },
 
+    setBusStops: (routeName, stops, fitBounds = false) => {
+      const list = Array.isArray(stops) ? stops : [];
+      setHasLoadedBusStops(list.length > 0);
+      setShowBusStops(true);
+      sendToMap({ type: 'TOGGLE_BUS_STOPS', visible: true });
+      sendToMap({
+        type: 'SET_BUS_STOPS',
+        routeName: routeName || '',
+        stops: list,
+        fitBounds,
+      });
+    },
+
     clearBuses: () => {
+      setHasLoadedBusStops(false);
       sendToMap({ type: 'CLEAR_BUSES' });
     },
   }));
@@ -818,7 +992,57 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
         }}
       />
 
-      {/* Apple Maps 級即時導航頂部卡片（真實路口指引 + 隨移動動態縮短距離與時間） */}
+      {/* 右側常駐懸浮地圖工具列 */}
+      <View
+        style={[
+          styles.rightToolbar,
+          { top: navTarget ? (Platform.OS === 'android' ? 215 : 230) : (Platform.OS === 'android' ? 148 : 162) },
+        ]}
+      >
+        <TouchableOpacity
+          style={styles.toolBtn}
+          activeOpacity={0.85}
+          onPress={handleRecenter}
+          accessibilityLabel="回到目前定位"
+        >
+          <Ionicons name="locate" size={20} color={isDemo ? '#D97706' : '#2563EB'} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.toolBtn, is3D && styles.toolBtnActive]}
+          activeOpacity={0.85}
+          onPress={handleToggle3D}
+          accessibilityLabel="切換2D或3D建築視角"
+        >
+          <Text style={[styles.toolBtnText, is3D && styles.toolBtnTextActive]}>
+            {is3D ? '3D' : '2D'}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.toolBtn, showBusStops && hasLoadedBusStops && styles.toolBtnActive]}
+          activeOpacity={0.85}
+          onPress={handleToggleBusStops}
+          accessibilityLabel="切換公車站牌圖層"
+        >
+          <Ionicons
+            name="bus-outline"
+            size={19}
+            color={showBusStops && hasLoadedBusStops ? '#FFFFFF' : '#0F172A'}
+          />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.toolBtn}
+          activeOpacity={0.85}
+          onPress={handleClearOverlays}
+          accessibilityLabel="清除地圖路線與公車"
+        >
+          <Ionicons name="trash-outline" size={18} color="#DC2626" />
+        </TouchableOpacity>
+      </View>
+
+      {/* 即時導航頂部卡片 */}
       {navTarget && activeRoute && (
         <View style={styles.navTopBanner}>
           <View style={styles.navHeaderRow}>
@@ -846,10 +1070,7 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
           <View style={styles.modeSplitRow}>
             <TouchableOpacity
               activeOpacity={0.85}
-              style={[
-                styles.modeCard,
-                travelMode === 'walk' && styles.modeCardWalkActive,
-              ]}
+              style={[styles.modeCard, travelMode === 'walk' && styles.modeCardWalkActive]}
               onPress={() => handleSwitchMode('walk')}
             >
               <View style={styles.modeCardTop}>
@@ -858,12 +1079,7 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
                   size={16}
                   color={travelMode === 'walk' ? '#059669' : '#64748B'}
                 />
-                <Text
-                  style={[
-                    styles.modeTitle,
-                    travelMode === 'walk' && { color: '#059669' },
-                  ]}
-                >
+                <Text style={[styles.modeTitle, travelMode === 'walk' && { color: '#059669' }]}>
                   走路步行
                 </Text>
               </View>
@@ -873,10 +1089,7 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
 
             <TouchableOpacity
               activeOpacity={0.85}
-              style={[
-                styles.modeCard,
-                travelMode === 'drive' && styles.modeCardDriveActive,
-              ]}
+              style={[styles.modeCard, travelMode === 'drive' && styles.modeCardDriveActive]}
               onPress={() => handleSwitchMode('drive')}
             >
               <View style={styles.modeCardTop}>
@@ -885,12 +1098,7 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
                   size={16}
                   color={travelMode === 'drive' ? '#2563EB' : '#64748B'}
                 />
-                <Text
-                  style={[
-                    styles.modeTitle,
-                    travelMode === 'drive' && { color: '#2563EB' },
-                  ]}
-                >
+                <Text style={[styles.modeTitle, travelMode === 'drive' && { color: '#2563EB' }]}>
                   開車前往
                 </Text>
               </View>
@@ -907,13 +1115,40 @@ const MapScreen = forwardRef(function MapScreen({ onNavigationChange }, ref) {
 export default MapScreen;
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F7FA',
+  container: { flex: 1, backgroundColor: '#F5F7FA' },
+  map: { flex: 1, backgroundColor: 'transparent' },
+  rightToolbar: {
+    position: 'absolute',
+    right: 14,
+    zIndex: 9,
+    gap: 10,
   },
-  map: {
-    flex: 1,
-    backgroundColor: 'transparent',
+  toolBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  toolBtnActive: {
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
+  },
+  toolBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  toolBtnTextActive: {
+    color: '#FFFFFF',
   },
   navTopBanner: {
     position: 'absolute',
@@ -945,37 +1180,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  turnArrowText: {
-    color: '#FFFFFF',
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  navLabel: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#2563EB',
-  },
-  navTargetName: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F172A',
-    marginTop: 1,
-  },
+  turnArrowText: { color: '#FFFFFF', fontSize: 22, fontWeight: '800' },
+  navLabel: { fontSize: 11.5, fontWeight: '700', color: '#2563EB' },
+  navTargetName: { fontSize: 15, fontWeight: '800', color: '#0F172A', marginTop: 1 },
   exitNavBtn: {
     backgroundColor: '#FEE2E2',
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
   },
-  exitNavText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#DC2626',
-  },
-  modeSplitRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
+  exitNavText: { fontSize: 12, fontWeight: '800', color: '#DC2626' },
+  modeSplitRow: { flexDirection: 'row', gap: 10 },
   modeCard: {
     flex: 1,
     backgroundColor: '#F8FAFC',
@@ -985,34 +1200,10 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 12,
   },
-  modeCardWalkActive: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#10B981',
-  },
-  modeCardDriveActive: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#2563EB',
-  },
-  modeCardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginBottom: 4,
-  },
-  modeTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  modeDuration: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  modeEtaText: {
-    fontSize: 11.5,
-    color: '#64748B',
-    marginTop: 2,
-    fontWeight: '600',
-  },
+  modeCardWalkActive: { backgroundColor: '#ECFDF5', borderColor: '#10B981' },
+  modeCardDriveActive: { backgroundColor: '#EFF6FF', borderColor: '#2563EB' },
+  modeCardTop: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 },
+  modeTitle: { fontSize: 12, fontWeight: '700', color: '#475569' },
+  modeDuration: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
+  modeEtaText: { fontSize: 11.5, color: '#64748B', marginTop: 2, fontWeight: '600' },
 });
