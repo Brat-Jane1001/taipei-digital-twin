@@ -7,11 +7,7 @@
     "scheme": "taipeidigitaltwin",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
-    },
+    
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.tpdgt.taipeidigitaltwin",
@@ -42,13 +38,14 @@
         {
           "locationWhenInUsePermission": "允許 Taipei Digital Twin 存取您的位置以推薦周邊景點與路線。"
         }
-      ]
+      ],
+      "expo-font"
     ],
     "extra": {
       "eas": {
-        "projectId": "f978f368-1db8-4451-8d9e-1e18eb946f55"
+        "projectId": "65d0a9ce-4a5f-4352-b369-116293006334"
       }
     },
-    "owner": "brat_jane1001"
+    "owner": "godssonlieyou"
   }
 }
