@@ -1,6 +1,6 @@
 /**
  * src/screens/TripsScreen.js
- * 我的旅遊行程規劃（支援真實 Geocoding 地點搜尋取得精準座標、整日地圖路線預覽、單點導航）
+ * 我的旅遊行程規劃（支援地名／公園／美食點搜尋、整日地圖路線預覽、單點導航）
  */
 
 import React, { useState, useEffect } from 'react';
@@ -24,49 +24,213 @@ import useUserLocation from '../hooks/useUserLocation';
 const MAPBOX_TOKEN =
   'pk.eyJ1IjoiY29vbGVzdDEwMDEiLCJhIjoiY21uYmY2cnNpMHRiaDJxcTI4NHRmbnB2MSJ9.wFN8MhodEVQ04Rp17A4V8A';
 
-async function geocodePlace(query, proximityCoords) {
+// 常見地標／公園／美食保底表：避免外部地理搜尋缺漏時搜不到熱門地點
+const FAMOUS_TAIWAN_PLACES = [
+  {
+    id: 'preset-daan-park',
+    name: '大安森林公園',
+    aliases: ['大安公園', '森林公園', 'daan park', 'daan forest park'],
+    address: '台北市大安區新生南路二段1號',
+    lat: 25.033006,
+    lng: 121.535461,
+  },
+  {
+    id: 'preset-din-tai-fung-xinyi',
+    name: '鼎泰豐 新生店',
+    aliases: ['鼎泰豐', 'dintaifung', 'din tai fung', '鼎泰豐新生'],
+    address: '台北市大安區信義路二段194號',
+    lat: 25.033565,
+    lng: 121.530576,
+  },
+  {
+    id: 'preset-din-tai-fung-101',
+    name: '鼎泰豐 台北101店',
+    aliases: ['鼎泰豐101', '101鼎泰豐'],
+    address: '台北市信義區市府路45號B1',
+    lat: 25.033964,
+    lng: 121.564468,
+  },
+  {
+    id: 'preset-taipei-101',
+    name: '臺北101',
+    aliases: ['台北101', '台北 101', '臺北 101', 'taipei 101', '101'],
+    address: '台北市信義區信義路五段7號',
+    lat: 25.033964,
+    lng: 121.564468,
+  },
+  {
+    id: 'preset-ximending',
+    name: '西門町',
+    aliases: ['西門', 'ximending'],
+    address: '台北市萬華區成都路',
+    lat: 25.042185,
+    lng: 121.508106,
+  },
+  {
+    id: 'preset-dadaocheng',
+    name: '大稻埕碼頭',
+    aliases: ['大稻埕', '迪化街'],
+    address: '台北市大同區民生西路底',
+    lat: 25.05743,
+    lng: 121.50945,
+  },
+  {
+    id: 'preset-chiang-kai-shek',
+    name: '中正紀念堂',
+    aliases: ['自由廣場', '中正紀念堂捷運站'],
+    address: '台北市中正區中山南路21號',
+    lat: 25.034632,
+    lng: 121.521869,
+  },
+  {
+    id: 'preset-huashan',
+    name: '華山1914文化創意產業園區',
+    aliases: ['華山', '華山文創', '華山1914'],
+    address: '台北市中正區八德路一段1號',
+    lat: 25.044162,
+    lng: 121.529464,
+  },
+  {
+    id: 'preset-songshan-cultural',
+    name: '松山文創園區',
+    aliases: ['松菸', '松山文創'],
+    address: '台北市信義區光復南路133號',
+    lat: 25.043652,
+    lng: 121.560602,
+  },
+];
+
+function normalizeTaipeiChars(str) {
+  return String(str || '')
+    .replace(/台/g, '臺')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+
+function extractPlaceTitle(feature, fallback) {
+  const props = feature?.properties || {};
+  const rawName =
+    props.name ||
+    props.name_preferred ||
+    feature?.text_zh ||
+    feature?.text ||
+    fallback;
+  return String(rawName || fallback).trim();
+}
+
+function isGreaterTaipeiResult(place) {
+  const text = `${place.name} ${place.address}`;
+  return /台北|臺北|新北|基隆|信義|大安|中正|中山|萬華|松山|士林|北投|內湖|南港|文山|板橋|三重|中和|永和|新莊|新店|淡水|汐止/.test(
+    text
+  );
+}
+
+function scorePlaceMatch(place, normQ) {
+  const normName = normalizeTaipeiChars(place.name);
+  let score = 0;
+  if (normName === normQ) score += 100;
+  else if (normName.startsWith(normQ)) score += 60;
+  else if (normName.includes(normQ)) score += 40;
+
+  if (isGreaterTaipeiResult(place)) score += 20;
+  if (String(place.id || '').startsWith('preset-')) score += 10;
+  return score;
+}
+
+function matchPresetPlaces(cleanQuery) {
+  const normQ = normalizeTaipeiChars(cleanQuery);
+  if (!normQ) return [];
+  return FAMOUS_TAIWAN_PLACES.filter((p) => {
+    const candidates = [p.name, ...(p.aliases || [])].map(normalizeTaipeiChars);
+    return candidates.some((c) => c.includes(normQ) || normQ.includes(c));
+  }).map(({ aliases, ...rest }) => rest);
+}
+
+async function searchPlacesByName(query, proximityCoords) {
   const clean = query.trim();
   if (!clean) return [];
 
-  try {
-    const prox = proximityCoords
-      ? `&proximity=${proximityCoords.longitude},${proximityCoords.latitude}`
-      : '';
-    const url =
-      `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(clean)}.json` +
-      `?country=tw&language=zh-Hant&limit=5${prox}&access_token=${MAPBOX_TOKEN}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (Array.isArray(data?.features) && data.features.length > 0) {
-      return data.features.map((f) => ({
-        id: f.id,
-        name: f.text || clean,
-        address: f.place_name || '',
-        lat: f.center[1],
-        lng: f.center[0],
-      }));
-    }
-  } catch (_) {}
+  const normQ = normalizeTaipeiChars(clean);
+  const presetMatches = matchPresetPlaces(clean);
+  const prox = proximityCoords
+    ? `&proximity=${proximityCoords.longitude},${proximityCoords.latitude}`
+    : '&proximity=121.517,25.0478';
 
-  try {
-    const nomUrl =
-      `https://nominatim.openstreetmap.org/search?format=json&countrycodes=tw&limit=5&q=${encodeURIComponent(clean)}`;
-    const res = await fetch(nomUrl, {
-      headers: { 'Accept-Language': 'zh-TW', 'User-Agent': 'TaipeiNowApp/1.0' },
-    });
-    const list = await res.json();
-    if (Array.isArray(list)) {
-      return list.map((item, idx) => ({
-        id: `nom-${idx}-${item.place_id}`,
-        name: item.name || clean,
-        address: item.display_name || '',
-        lat: parseFloat(item.lat),
-        lng: parseFloat(item.lon),
-      }));
-    }
-  } catch (_) {}
+  const variantQueries = Array.from(
+    new Set([clean, clean.replace(/台/g, '臺'), clean.replace(/臺/g, '台')])
+  );
 
-  return [];
+  const collected = [...presetMatches];
+
+  // 1. 先查 OpenStreetMap Nominatim（對公園、餐廳、店家名稱較友善）
+  for (const qVariant of variantQueries.slice(0, 2)) {
+    try {
+      const nomUrl =
+        `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=tw&limit=6&q=${encodeURIComponent(qVariant)}`;
+      const res = await fetch(nomUrl, {
+        headers: { 'Accept-Language': 'zh-TW', 'User-Agent': 'TaipeiNowApp/1.0' },
+      });
+      const list = await res.json();
+      if (Array.isArray(list)) {
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          const addr = item.address || {};
+          const placeName =
+            item.name ||
+            addr.tourism ||
+            addr.amenity ||
+            addr.leisure ||
+            addr.shop ||
+            addr.restaurant ||
+            (item.display_name || '').split(',')[0] ||
+            clean;
+          collected.push({
+            id: `nom-${i}-${item.place_id}`,
+            name: String(placeName).trim(),
+            address: item.display_name || '',
+            lat: parseFloat(item.lat),
+            lng: parseFloat(item.lon),
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 2. 再補查 Mapbox POI / 地標 / 行政區
+  for (const qVariant of variantQueries.slice(0, 2)) {
+    try {
+      const poiUrl =
+        `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(qVariant)}.json` +
+        `?country=tw&language=zh-Hant&types=poi,place,locality,neighborhood&limit=6${prox}&access_token=${MAPBOX_TOKEN}`;
+      const res = await fetch(poiUrl);
+      const data = await res.json();
+      if (Array.isArray(data?.features)) {
+        for (const f of data.features) {
+          if (!Array.isArray(f.center) || f.center.length < 2) continue;
+          collected.push({
+            id: f.id,
+            name: extractPlaceTitle(f, clean),
+            address: f.place_name || '',
+            lat: Number(f.center[1]),
+            lng: Number(f.center[0]),
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  const uniqueMap = new Map();
+  for (const item of collected) {
+    if (!Number.isFinite(item.lat) || !Number.isFinite(item.lng)) continue;
+    const key = `${normalizeTaipeiChars(item.name)}-${item.lat.toFixed(3)}-${item.lng.toFixed(3)}`;
+    if (!uniqueMap.has(key)) {
+      uniqueMap.set(key, item);
+    }
+  }
+
+  return Array.from(uniqueMap.values())
+    .sort((a, b) => scorePlaceMatch(b, normQ) - scorePlaceMatch(a, normQ))
+    .slice(0, 6);
 }
 
 export default function TripsScreen({ navigation }) {
@@ -89,7 +253,7 @@ export default function TripsScreen({ navigation }) {
   useEffect(() => {
     if (!addModalOpen) return;
     const q = stopName.trim();
-    if (q.length < 2) {
+    if (q.length < 1) {
       setGeoResults([]);
       return;
     }
@@ -97,13 +261,13 @@ export default function TripsScreen({ navigation }) {
 
     const timer = setTimeout(async () => {
       setIsSearchingGeo(true);
-      const results = await geocodePlace(q, coords);
+      const results = await searchPlacesByName(q, coords);
       setGeoResults(results);
       setIsSearchingGeo(false);
-    }, 450);
+    }, 350);
 
     return () => clearTimeout(timer);
-  }, [stopName, addModalOpen, coords]);
+  }, [stopName, addModalOpen, coords, selectedGeo]);
 
   const handleAddDay = () => {
     const nextDayNum = tripDays.length + 1;
@@ -120,18 +284,22 @@ export default function TripsScreen({ navigation }) {
 
     let target = selectedGeo;
     if (!target) {
-      setIsSearchingGeo(true);
-      const results = await geocodePlace(cleanName, coords);
-      setIsSearchingGeo(false);
-      if (results.length > 0) {
-        target = results[0];
+      if (geoResults.length > 0) {
+        target = geoResults[0];
+      } else {
+        setIsSearchingGeo(true);
+        const results = await searchPlacesByName(cleanName, coords);
+        setIsSearchingGeo(false);
+        if (results.length > 0) {
+          target = results[0];
+        }
       }
     }
 
     if (!target || !Number.isFinite(target.lat) || !Number.isFinite(target.lng)) {
       Alert.alert(
-        '找不到該地點座標',
-        '請輸入更完整的台灣地標或地址名稱（例如「台北101」、「台南美術館」），並點選下方搜尋結果。'
+        '找不到該地名座標',
+        '請輸入更完整的景點、餐廳或地標名稱（例如「鼎泰豐」、「大安森林公園」、「臺北101」），並點選下方搜尋結果。'
       );
       return;
     }
@@ -143,8 +311,8 @@ export default function TripsScreen({ navigation }) {
       lng: target.lng,
       timeSlot: stopTime.trim() || '15:00',
       score: '9.5',
-      tag: 'Geocoded Stop',
-      note: stopNote.trim() || target.address || '已定位真實座標',
+      tag: 'Place Stop',
+      note: stopNote.trim() || target.address || '已定位真實地名座標',
     };
 
     setTripDays((prev) =>
@@ -173,7 +341,12 @@ export default function TripsScreen({ navigation }) {
 
   const handleShareTrip = async () => {
     const lines = tripDays
-      .map((d) => `Day ${d.day}: ${d.stops.map((s) => s.name).join(' -> ')}`)
+      .map((d) => {
+        const stopsText = (d.stops || [])
+          .map((s, idx) => `${idx + 1}. ${s.timeSlot ? `${s.timeSlot} ` : ''}${s.name}`)
+          .join(' -> ');
+        return `Day ${d.day}: ${stopsText || '（無站點）'}`;
+      })
       .join('\n');
     await Share.share({ message: `${tripTitle}\n${lines}` }).catch(() => {});
   };
@@ -349,7 +522,7 @@ export default function TripsScreen({ navigation }) {
 
             {selectedGeo && (
               <Text style={styles.coordConfirmedText}>
-                ✓ 已鎖定真實座標：{selectedGeo.lat.toFixed(5)}, {selectedGeo.lng.toFixed(5)}
+                ✓ 已鎖定地名：{selectedGeo.name}（{selectedGeo.lat.toFixed(5)}, {selectedGeo.lng.toFixed(5)}）
               </Text>
             )}
 

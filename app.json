@@ -7,7 +7,6 @@
     "scheme": "taipeidigitaltwin",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
-    
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.tpdgt.taipeidigitaltwin",
@@ -37,6 +36,14 @@
         "expo-location",
         {
           "locationWhenInUsePermission": "允許 Taipei Digital Twin 存取您的位置以推薦周邊景點與路線。"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff"
         }
       ],
       "expo-font"

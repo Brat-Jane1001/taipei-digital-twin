@@ -1,6 +1,6 @@
 /**
  * BusService - 雙北（及台南 GPS 實測）公車動態與站牌查詢
- * 內建請求排隊限速、429 自動退避重試、站牌/附近站點快取、以及凌晨 TEST 模擬車位
+ * 內建請求排隊限速、429 自動退避重試、站牌/附近站點/即時車位快取、以及凌晨 TEST 模擬車位
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE } from '../config';
@@ -16,6 +16,7 @@ let tdxTokenCache = null;
 let tdxTokenExp = 0;
 let tokenPromise = null;
 
+const liveBusMemCache = new Map();
 const routeStopsMemCache = new Map();
 const nearbyArrivalsCache = new Map();
 const nearbyStopsCache = new Map();
@@ -23,12 +24,12 @@ const nearbyStopsCache = new Map();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const normRoute = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
 
-// 全域 TDX 排隊器：每次請求間隔至少 260ms，避免同時併發撞上 TDX 429 頻率限制
+// 全域 TDX 排隊器：每次請求間隔至少 350ms，降低撞上 TDX 429 頻率限制的機率
 let tdxQueue = Promise.resolve();
 let lastTdxCallAt = 0;
 function enqueueTdx(task) {
   const run = tdxQueue.then(async () => {
-    const wait = Math.max(0, 260 - (Date.now() - lastTdxCallAt));
+    const wait = Math.max(0, 350 - (Date.now() - lastTdxCallAt));
     if (wait > 0) await sleep(wait);
     lastTdxCallAt = Date.now();
     return task();
@@ -67,18 +68,26 @@ async function getTdxToken() {
 }
 
 async function fetchTdxJson(url, headers) {
-  const delays = [900, 1800, 2800];
+  const delays = [1000, 2000, 3200];
   for (let attempt = 0; attempt <= delays.length; attempt++) {
-    const res = await enqueueTdx(() => fetch(url, { headers }));
-    if (res.ok) {
-      const data = await res.json().catch(() => []);
-      return Array.isArray(data) ? data : [];
+    try {
+      const res = await enqueueTdx(() => fetch(url, { headers }));
+      if (res.ok) {
+        const data = await res.json().catch(() => []);
+        return Array.isArray(data) ? data : [];
+      }
+      if ((res.status === 429 || res.status >= 500) && attempt < delays.length) {
+        await sleep(delays[attempt]);
+        continue;
+      }
+      return [];
+    } catch (_) {
+      if (attempt < delays.length) {
+        await sleep(delays[attempt]);
+        continue;
+      }
+      return [];
     }
-    if ((res.status === 429 || res.status >= 500) && attempt < delays.length) {
-      await sleep(delays[attempt]);
-      continue;
-    }
-    return [];
   }
   return [];
 }
@@ -115,7 +124,6 @@ function formatEtaLabel(stopStatus, estimateTime) {
   return '尚未發車';
 }
 
-// 優先精準比對路線名；若無完全同名，挑出名稱最短的前綴匹配單一路線（避免 307 混到 307西藏，也能救到 262 -> 262區、忠孝 -> 忠孝幹線）
 function pickBestMatchedRouteNorm(items, targetNorm) {
   const names = new Set();
   for (const item of items) {
@@ -172,43 +180,55 @@ const BusService = {
     }
 
     const targetNorm = normRoute(clean);
-    const token = await getTdxToken();
-    const headers = { Authorization: `Bearer ${token}` };
-
-    const allRaw = [];
-    for (const city of ['Taipei', 'NewTaipei']) {
-      const list = await fetchTdxJson(
-        `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/City/${city}/${encodeURIComponent(
-          clean
-        )}?$format=JSON`,
-        headers
-      );
-      allRaw.push(...list);
+    const cachedLive = liveBusMemCache.get(targetNorm);
+    if (cachedLive && Date.now() - cachedLive.at < 10 * 1000) {
+      return cachedLive.data;
     }
 
-    const matchedNorm = pickBestMatchedRouteNorm(allRaw, targetNorm);
-    const seen = new Set();
-    const buses = [];
-    for (const b of allRaw) {
-      if (normRoute(b.RouteName?.Zh_tw) !== matchedNorm) continue;
-      const lat = Number(b.BusPosition?.PositionLat);
-      const lng = Number(b.BusPosition?.PositionLon);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-      const plate = b.PlateNumb || '';
-      const dir = Number(b.Direction || 0);
-      const key = `${plate}-${dir}`;
-      if (plate && seen.has(key)) continue;
-      if (plate) seen.add(key);
-      buses.push({
-        id: plate,
-        lat,
-        lng,
-        d: dir,
-        azimuth: Number(b.Azimuth || 0),
-        speed: Number(b.Speed || 0),
-      });
+    try {
+      const token = await getTdxToken();
+      const headers = { Authorization: `Bearer ${token}` };
+
+      const allRaw = [];
+      for (const city of ['Taipei', 'NewTaipei']) {
+        const list = await fetchTdxJson(
+          `https://tdx.transportdata.tw/api/basic/v2/Bus/RealTimeByFrequency/City/${city}/${encodeURIComponent(
+            clean
+          )}?$format=JSON`,
+          headers
+        );
+        allRaw.push(...list);
+      }
+
+      const matchedNorm = pickBestMatchedRouteNorm(allRaw, targetNorm);
+      const seen = new Set();
+      const buses = [];
+      for (const b of allRaw) {
+        if (normRoute(b.RouteName?.Zh_tw) !== matchedNorm) continue;
+        const lat = Number(b.BusPosition?.PositionLat);
+        const lng = Number(b.BusPosition?.PositionLon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        const plate = b.PlateNumb || '';
+        const dir = Number(b.Direction || 0);
+        const key = `${plate}-${dir}`;
+        if (plate && seen.has(key)) continue;
+        if (plate) seen.add(key);
+        buses.push({
+          id: plate,
+          lat,
+          lng,
+          d: dir,
+          azimuth: Number(b.Azimuth || 0),
+          speed: Number(b.Speed || 0),
+        });
+      }
+      if (buses.length > 0) {
+        liveBusMemCache.set(targetNorm, { at: Date.now(), data: buses });
+      }
+      return buses;
+    } catch (_) {
+      return cachedLive?.data || [];
     }
-    return buses;
   },
 
   async getStopsWithEtaCrossCity(routeName) {
@@ -225,85 +245,94 @@ const BusService = {
     }
 
     const targetNorm = normRoute(clean);
-    const token = await getTdxToken();
-    const headers = { Authorization: `Bearer ${token}` };
-
     let cachedEntry = routeStopsMemCache.get(targetNorm);
-    if (!cachedEntry || Date.now() - cachedEntry.at >= 30 * 60 * 1000) {
-      const taggedRoutes = [];
-      for (const city of ['Taipei', 'NewTaipei']) {
+
+    try {
+      const token = await getTdxToken();
+      const headers = { Authorization: `Bearer ${token}` };
+
+      if (!cachedEntry || Date.now() - cachedEntry.at >= 30 * 60 * 1000) {
+        const taggedRoutes = [];
+        for (const city of ['Taipei', 'NewTaipei']) {
+          const arr = await fetchTdxJson(
+            `https://tdx.transportdata.tw/api/basic/v2/Bus/StopOfRoute/City/${city}/${encodeURIComponent(
+              clean
+            )}?$format=JSON`,
+            headers
+          );
+          arr.forEach((r) => taggedRoutes.push({ city, routeObj: r }));
+        }
+
+        const matchedNorm = pickBestMatchedRouteNorm(
+          taggedRoutes.map((x) => x.routeObj),
+          targetNorm
+        );
+
+        const seenStops = new Set();
+        const matchedCities = new Set();
+        const baseStops = [];
+        for (const { city, routeObj } of taggedRoutes) {
+          if (normRoute(routeObj.RouteName?.Zh_tw) !== matchedNorm) continue;
+          matchedCities.add(city);
+          const dir = Number(routeObj.Direction || 0);
+          for (const s of routeObj.Stops || []) {
+            const lat = Number(s.StopPosition?.PositionLat);
+            const lng = Number(s.StopPosition?.PositionLon);
+            const name = s.StopName?.Zh_tw || '';
+            if (!name || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+            const uidKey = `${s.StopUID || name}-${dir}`;
+            if (seenStops.has(uidKey)) continue;
+            seenStops.add(uidKey);
+            baseStops.push({
+              uid: s.StopUID || uidKey,
+              uidKey,
+              name,
+              lat,
+              lng,
+              d: dir,
+              seq: Number(s.StopSequence || 0),
+            });
+          }
+        }
+
+        if (baseStops.length > 0) {
+          cachedEntry = {
+            at: Date.now(),
+            stops: baseStops,
+            cities: Array.from(matchedCities),
+            matchedNorm,
+          };
+          routeStopsMemCache.set(targetNorm, cachedEntry);
+        }
+      }
+
+      if (!cachedEntry?.stops?.length) return [];
+
+      const etaMap = new Map();
+      for (const city of cachedEntry.cities) {
         const arr = await fetchTdxJson(
-          `https://tdx.transportdata.tw/api/basic/v2/Bus/StopOfRoute/City/${city}/${encodeURIComponent(
+          `https://tdx.transportdata.tw/api/basic/v2/Bus/EstimatedTimeOfArrival/City/${city}/${encodeURIComponent(
             clean
           )}?$format=JSON`,
           headers
         );
-        arr.forEach((r) => taggedRoutes.push({ city, routeObj: r }));
-      }
-
-      const matchedNorm = pickBestMatchedRouteNorm(
-        taggedRoutes.map((x) => x.routeObj),
-        targetNorm
-      );
-
-      const seenStops = new Set();
-      const matchedCities = new Set();
-      const baseStops = [];
-      for (const { city, routeObj } of taggedRoutes) {
-        if (normRoute(routeObj.RouteName?.Zh_tw) !== matchedNorm) continue;
-        matchedCities.add(city);
-        const dir = Number(routeObj.Direction || 0);
-        for (const s of routeObj.Stops || []) {
-          const lat = Number(s.StopPosition?.PositionLat);
-          const lng = Number(s.StopPosition?.PositionLon);
-          const name = s.StopName?.Zh_tw || '';
-          if (!name || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-          const uidKey = `${s.StopUID || name}-${dir}`;
-          if (seenStops.has(uidKey)) continue;
-          seenStops.add(uidKey);
-          baseStops.push({
-            uid: s.StopUID || uidKey,
-            uidKey,
-            name,
-            lat,
-            lng,
-            d: dir,
-            seq: Number(s.StopSequence || 0),
-          });
+        for (const e of arr) {
+          if (normRoute(e.RouteName?.Zh_tw) !== cachedEntry.matchedNorm) continue;
+          const key = `${e.StopUID || e.StopName?.Zh_tw}-${e.Direction ?? 0}`;
+          const etaText = formatEtaLabel(e.StopStatus, e.EstimateTime);
+          if (!etaMap.has(key)) etaMap.set(key, etaText);
         }
       }
 
-      if (baseStops.length === 0) return [];
-      cachedEntry = {
-        at: Date.now(),
-        stops: baseStops,
-        cities: Array.from(matchedCities),
-        matchedNorm,
-      };
-      routeStopsMemCache.set(targetNorm, cachedEntry);
+      return cachedEntry.stops.map((s) => ({
+        ...s,
+        eta: etaMap.get(s.uidKey) || '尚未發車',
+      }));
+    } catch (_) {
+      return cachedEntry?.stops
+        ? cachedEntry.stops.map((s) => ({ ...s, eta: '暫時無法更新' }))
+        : [];
     }
-
-    // 只針對有匹配到該路線的縣市查 ETA，省掉一半以上的 TDX 請求量
-    const etaMap = new Map();
-    for (const city of cachedEntry.cities) {
-      const arr = await fetchTdxJson(
-        `https://tdx.transportdata.tw/api/basic/v2/Bus/EstimatedTimeOfArrival/City/${city}/${encodeURIComponent(
-          clean
-        )}?$format=JSON`,
-        headers
-      );
-      for (const e of arr) {
-        if (normRoute(e.RouteName?.Zh_tw) !== cachedEntry.matchedNorm) continue;
-        const key = `${e.StopUID || e.StopName?.Zh_tw}-${e.Direction ?? 0}`;
-        const etaText = formatEtaLabel(e.StopStatus, e.EstimateTime);
-        if (!etaMap.has(key)) etaMap.set(key, etaText);
-      }
-    }
-
-    return cachedEntry.stops.map((s) => ({
-      ...s,
-      eta: etaMap.get(s.uidKey) || '尚未發車',
-    }));
   },
 
   async getNearbyStops(lat, lng, radiusM = 500, limit = 15) {

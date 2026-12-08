@@ -171,6 +171,7 @@ export default function MainExploreScreen({ navigation, route }: Props) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchSuggestions, setSearchSuggestions] = useState<any[]>([]);
   const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
+  const [suppressSuggestions, setSuppressSuggestions] = useState(false);
 
   const [activeCategory, setActiveCategory] = useState<string>('spot');
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -421,7 +422,7 @@ export default function MainExploreScreen({ navigation, route }: Props) {
   };
 
   // 查詢特定公車路線並亮出雙北該路所有班次（去程與返程）
-const handleSelectBusRoute = async (routeName: string) => {
+  const handleSelectBusRoute = async (routeName: string) => {
     const clean = String(routeName || '').trim();
     if (!clean) return;
     try {
@@ -438,6 +439,8 @@ const handleSelectBusRoute = async (routeName: string) => {
       }
 
       setTrackedBusRoute({ city: 'ALL', name: clean });
+      setSuppressSuggestions(true);
+      setSearchSuggestions([]);
       sheetRef.current?.snapToIndex(0);
       if (allStops.length > 0) {
         mapRef.current?.setBusStops?.(clean, allStops, allBuses.length === 0);
@@ -552,6 +555,11 @@ const handleSelectBusRoute = async (routeName: string) => {
 
   // 搜尋提示詞（已修復無限渲染問題 + 內建地標秒出 + 後端 /api/geocode + Nominatim 三層保底）
   useEffect(() => {
+    if (suppressSuggestions) {
+      setSearchSuggestions((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+
     const q = searchQuery.trim();
     if (!q) {
       setSearchSuggestions((prev) => (prev.length === 0 ? prev : []));
@@ -694,7 +702,7 @@ const handleSelectBusRoute = async (routeName: string) => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [searchQuery, isOutsideTaipei, anchorLat, anchorLng]);
+  }, [searchQuery, suppressSuggestions, isOutsideTaipei, anchorLat, anchorLng]);
 
   const handleToggleDemoMode = () => {
     const nextIsDemo = toggleDemoMode();
@@ -753,6 +761,8 @@ const handleSelectBusRoute = async (routeName: string) => {
     if (!params) return;
 
     if (params.busRoute?.name) {
+      setSuppressSuggestions(true);
+      setSearchSuggestions([]);
       setSearchQuery(params.busRoute.name);
       setTimeout(() => {
         handleSelectBusRoute(params.busRoute.name);
@@ -829,7 +839,11 @@ const handleSelectBusRoute = async (routeName: string) => {
   }, [weatherGridKey, safeLat, safeLng, t]);
 
   const filteredDeck = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const trimmed = searchQuery.trim();
+    const isTrackingCurrentRoute =
+      Boolean(trackedBusRoute?.name) &&
+      trimmed.toLowerCase() === String(trackedBusRoute?.name || '').toLowerCase();
+    const q = isTrackingCurrentRoute ? '' : trimmed.toLowerCase();
     const sourcePool = activeCategory === 'event' ? meetupCards : spotAndFoodCards;
 
     return sourcePool.filter((item) => {
@@ -841,7 +855,7 @@ const handleSelectBusRoute = async (routeName: string) => {
         (item.tags || []).some((tag: string) => tag.toLowerCase().includes(q));
       return matchCat && matchSearch;
     });
-  }, [activeCategory, meetupCards, spotAndFoodCards, searchQuery]);
+  }, [activeCategory, meetupCards, spotAndFoodCards, searchQuery, trackedBusRoute]);
 
   const currentCard: any =
     filteredDeck.length > 0 ? filteredDeck[cardIndex % filteredDeck.length] : null;
@@ -1004,10 +1018,11 @@ const handleSelectBusRoute = async (routeName: string) => {
           route={route}
           onNavigationChange={setIsNavigating}
           onClearMap={() => {
-         setTrackedBusRoute(null);
-         setActiveTripRoute(null);
-         setSearchQuery('');
-       }}
+            setTrackedBusRoute(null);
+            setActiveTripRoute(null);
+            setSuppressSuggestions(false);
+            setSearchQuery('');
+          }}
         />
       </View>
 
@@ -1017,7 +1032,7 @@ const handleSelectBusRoute = async (routeName: string) => {
             <TouchableOpacity style={styles.whiteCircleBtn} onPress={goBackHome}>
               <Ionicons name="chevron-back" size={20} color="#0F172A" />
             </TouchableOpacity>
-            
+
             <View style={styles.searchWhiteBar}>
               <Ionicons name="search" size={16} color="#64748B" />
               <TextInput
@@ -1026,24 +1041,28 @@ const handleSelectBusRoute = async (routeName: string) => {
                 placeholderTextColor="#94A3B8"
                 value={searchQuery}
                 returnKeyType="search"
+                onFocus={() => setSuppressSuggestions(false)}
                 onSubmitEditing={() => {
                   const cleanQ = searchQuery.trim();
                   const exactPreset = TAIPEI_PRESET_PLACES.find(
                     (p) => p.title.toLowerCase() === cleanQ.toLowerCase()
                   );
                   if (!exactPreset && looksLikeBusRoute(cleanQ)) {
+                    setSuppressSuggestions(true);
                     setSearchSuggestions([]);
                     handleSelectBusRoute(cleanQ);
                     return;
                   }
                   const exactBus = searchSuggestions.find((s) => s.isBus);
                   if (exactBus) {
+                    setSuppressSuggestions(true);
                     setSearchSuggestions([]);
                     handleSelectBusRoute(exactBus.busRoute);
                     return;
                   }
                   const firstPlace = searchSuggestions[0];
                   if (firstPlace && firstPlace.lat && firstPlace.lng) {
+                    setSuppressSuggestions(true);
                     setSearchQuery(firstPlace.title);
                     setSearchSuggestions([]);
                     sheetRef.current?.snapToIndex(0);
@@ -1051,12 +1070,9 @@ const handleSelectBusRoute = async (routeName: string) => {
                   }
                 }}
                 onChangeText={(text) => {
+                  setSuppressSuggestions(false);
                   setSearchQuery(text);
                   setCardIndex(0);
-                  if (!text.trim()) {
-                    setTrackedBusRoute(null);
-                    mapRef.current?.clearBuses?.();
-                  }
                 }}
               />
               {isSearchingPlaces && (
@@ -1065,10 +1081,17 @@ const handleSelectBusRoute = async (routeName: string) => {
               {searchQuery.length > 0 && (
                 <TouchableOpacity
                   onPress={() => {
+                    const isTrackingThisRoute =
+                      Boolean(trackedBusRoute?.name) &&
+                      searchQuery.trim().toLowerCase() ===
+                        String(trackedBusRoute?.name || '').toLowerCase();
                     setSearchQuery('');
                     setSearchSuggestions([]);
-                    setTrackedBusRoute(null);
-                    mapRef.current?.clearBuses?.();
+                    setSuppressSuggestions(true);
+                    if (!isTrackingThisRoute) {
+                      setTrackedBusRoute(null);
+                      mapRef.current?.clearBuses?.();
+                    }
                   }}
                 >
                   <Ionicons name="close-circle" size={16} color="#94A3B8" />
@@ -1087,86 +1110,106 @@ const handleSelectBusRoute = async (routeName: string) => {
             </TouchableOpacity>
           </View>
 
-          {searchQuery.trim().length > 0 && searchSuggestions.length > 0 && (
-            <View style={styles.autocompleteDropdown}>
-              {searchSuggestions.map((sug) => (
-                <View key={sug.id} style={styles.autocompleteRow}>
+          {!suppressSuggestions &&
+            searchQuery.trim().length > 0 &&
+            searchSuggestions.length > 0 && (
+              <View style={styles.autocompleteDropdown}>
+                <View style={styles.autocompleteHeaderBar}>
+                  <Text style={styles.autocompleteHeaderHint}>搜尋建議</Text>
                   <TouchableOpacity
-                    style={styles.autocompleteMain}
+                    style={styles.collapseSuggestionsBtn}
                     onPress={() => {
-                      if (sug.isBus) {
-                        setSearchQuery(sug.busRoute);
-                        setSearchSuggestions([]);
-                        handleSelectBusRoute(sug.busRoute);
-                        return;
-                      }
-                      setSearchQuery(sug.title);
+                      setSuppressSuggestions(true);
                       setSearchSuggestions([]);
-                      if (sug.sourceItem) {
-                        setActiveCategory(sug.sourceItem.category);
-                        const pool =
-                          sug.sourceItem.category === 'event' ? meetupCards : spotAndFoodCards;
-                        const idx = pool
-                          .filter((x) => x.category === sug.sourceItem.category)
-                          .findIndex((x) => x.id === sug.sourceItem.id);
-                        if (idx >= 0) setCardIndex(idx);
-                      }
-                      sheetRef.current?.snapToIndex(0);
-                      mapRef.current?.flyTo?.(sug.lat, sug.lng, 16.5, sug.title);
                     }}
                   >
-                    <Ionicons
-                      name={sug.isBus ? 'bus-outline' : 'location-outline'}
-                      size={16}
-                      color={sug.isBus ? '#D97706' : '#2563EB'}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.autocompleteTitle} numberOfLines={1}>
-                        {sug.title}
-                      </Text>
-                      <Text style={styles.autocompleteSub} numberOfLines={1}>
-                        {sug.subtitle}
-                      </Text>
-                    </View>
+                    <Text style={styles.collapseSuggestionsText}>收合清單</Text>
+                    <Ionicons name="chevron-up" size={14} color="#475569" />
                   </TouchableOpacity>
-
-                  {!sug.isBus && (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <TouchableOpacity
-                        style={styles.autocompleteAddTripBtn}
-                        onPress={() => {
-                          setSearchSuggestions([]);
-                          setPendingTripStop({
-                            title: sug.title,
-                            lat: sug.lat,
-                            lng: sug.lng,
-                            location: sug.subtitle,
-                            category: 'spot',
-                          });
-                        }}
-                      >
-                        <Text style={styles.autocompleteAddTripText}>＋行程</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.autocompleteNavBtn}
-                        onPress={() => {
-                          setSearchSuggestions([]);
-                          handleStartNavigate({
-                            title: sug.title,
-                            lat: sug.lat,
-                            lng: sug.lng,
-                            category: 'spot',
-                          });
-                        }}
-                      >
-                        <Ionicons name="navigate" size={13} color="#FFFFFF" />
-                      </TouchableOpacity>
-                    </View>
-                  )}
                 </View>
-              ))}
-            </View>
-          )}
+
+                {searchSuggestions.map((sug) => (
+                  <View key={sug.id} style={styles.autocompleteRow}>
+                    <TouchableOpacity
+                      style={styles.autocompleteMain}
+                      onPress={() => {
+                        if (sug.isBus) {
+                          setSuppressSuggestions(true);
+                          setSearchQuery(sug.busRoute);
+                          setSearchSuggestions([]);
+                          handleSelectBusRoute(sug.busRoute);
+                          return;
+                        }
+                        setSuppressSuggestions(true);
+                        setSearchQuery(sug.title);
+                        setSearchSuggestions([]);
+                        if (sug.sourceItem) {
+                          setActiveCategory(sug.sourceItem.category);
+                          const pool =
+                            sug.sourceItem.category === 'event' ? meetupCards : spotAndFoodCards;
+                          const idx = pool
+                            .filter((x) => x.category === sug.sourceItem.category)
+                            .findIndex((x) => x.id === sug.sourceItem.id);
+                          if (idx >= 0) setCardIndex(idx);
+                        }
+                        sheetRef.current?.snapToIndex(0);
+                        mapRef.current?.flyTo?.(sug.lat, sug.lng, 16.5, sug.title);
+                      }}
+                    >
+                      <Ionicons
+                        name={sug.isBus ? 'bus-outline' : 'location-outline'}
+                        size={16}
+                        color={sug.isBus ? '#D97706' : '#2563EB'}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.autocompleteTitle} numberOfLines={1}>
+                          {sug.title}
+                        </Text>
+                        <Text style={styles.autocompleteSub} numberOfLines={1}>
+                          {sug.subtitle}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+
+                    {!sug.isBus && (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <TouchableOpacity
+                          style={styles.autocompleteAddTripBtn}
+                          onPress={() => {
+                            setSuppressSuggestions(true);
+                            setSearchSuggestions([]);
+                            setPendingTripStop({
+                              title: sug.title,
+                              lat: sug.lat,
+                              lng: sug.lng,
+                              location: sug.subtitle,
+                              category: 'spot',
+                            });
+                          }}
+                        >
+                          <Text style={styles.autocompleteAddTripText}>＋行程</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.autocompleteNavBtn}
+                          onPress={() => {
+                            setSuppressSuggestions(true);
+                            setSearchSuggestions([]);
+                            handleStartNavigate({
+                              title: sug.title,
+                              lat: sug.lat,
+                              lng: sug.lng,
+                              category: 'spot',
+                            });
+                          }}
+                        >
+                          <Ionicons name="navigate" size={13} color="#FFFFFF" />
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+                ))}
+              </View>
+            )}
 
           {!activeTripRoute && (
             <View style={styles.categoryRow}>
@@ -1425,33 +1468,33 @@ const handleSelectBusRoute = async (routeName: string) => {
                         <Text style={styles.passLightText}>{t.skipBtn}</Text>
                       </TouchableOpacity>
                       {currentCard.category === 'event' ? (
-                   <TouchableOpacity
-                        style={[
-                          styles.likeLightBtn,
-                          (currentCard.isHost || currentCard.joined) && {
-                            backgroundColor: '#ECFDF5',
-                            borderColor: '#A7F3D0',
-                          },
-                        ]}
-                        disabled={currentCard.isHost || currentCard.joined}
-                        onPress={() => handleJoinMeetupFromMap(currentCard)}
-                      >
-                        <Ionicons
-                          name={
-                            currentCard.isHost || currentCard.joined
-                              ? 'checkmark-circle'
-                              : 'hand-right-outline'
-                          }
-                          size={15}
-                          color={currentCard.isHost || currentCard.joined ? '#059669' : '#2563EB'}
-                        />
-                        <Text
+                        <TouchableOpacity
                           style={[
-                            styles.likeLightText,
-                            (currentCard.isHost || currentCard.joined) && { color: '#059669' },
+                            styles.likeLightBtn,
+                            (currentCard.isHost || currentCard.joined) && {
+                              backgroundColor: '#ECFDF5',
+                              borderColor: '#A7F3D0',
+                            },
                           ]}
+                          disabled={currentCard.isHost || currentCard.joined}
+                          onPress={() => handleJoinMeetupFromMap(currentCard)}
                         >
-                          {(() => {
+                          <Ionicons
+                            name={
+                              currentCard.isHost || currentCard.joined
+                                ? 'checkmark-circle'
+                                : 'hand-right-outline'
+                            }
+                            size={15}
+                            color={currentCard.isHost || currentCard.joined ? '#059669' : '#2563EB'}
+                          />
+                          <Text
+                            style={[
+                              styles.likeLightText,
+                              (currentCard.isHost || currentCard.joined) && { color: '#059669' },
+                            ]}
+                          >
+                            {(() => {
                               const btnDict: Record<string, { host: string; joined: string; join: string }> = {
                                 'zh-TW': { host: '我是主揪', joined: '已報名參加', join: '報名參加' },
                                 'en-US': { host: 'Hosting', joined: 'Joined', join: 'Join Meetup' },
@@ -1461,17 +1504,17 @@ const handleSelectBusRoute = async (routeName: string) => {
                               const d = btnDict[language] || btnDict['zh-TW'];
                               return currentCard.isHost ? d.host : currentCard.joined ? d.joined : d.join;
                             })()}
-                        </Text>
-                      </TouchableOpacity>
-                    ) : (
-                      <TouchableOpacity
-                        style={styles.likeLightBtn}
-                        onPress={() => triggerSwipe('right')}
-                      >
-                        <Ionicons name="heart" size={15} color="#2563EB" />
-                        <Text style={styles.likeLightText}>{t.likeBtn}</Text>
-                      </TouchableOpacity>
-                 )}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : (
+                        <TouchableOpacity
+                          style={styles.likeLightBtn}
+                          onPress={() => triggerSwipe('right')}
+                        >
+                          <Ionicons name="heart" size={15} color="#2563EB" />
+                          <Text style={styles.likeLightText}>{t.likeBtn}</Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                   </Animated.View>
                 )}
@@ -1578,6 +1621,7 @@ const handleSelectBusRoute = async (routeName: string) => {
           </BottomSheetScrollView>
         </BottomSheet>
       )}
+
       <Modal
         visible={Boolean(pendingTripStop)}
         transparent
@@ -1654,26 +1698,6 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 3,
   },
-  weatherPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 20,
-    maxWidth: 138,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  weatherIcon: { fontSize: 16 },
-  weatherTemp: { color: '#0F172A', fontSize: 11.5, fontWeight: '700' },
-  weatherDesc: { color: '#64748B', fontSize: 9.5 },
   searchWhiteBar: {
     flex: 1,
     flexDirection: 'row',
@@ -1704,6 +1728,34 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.12,
     shadowRadius: 14,
     elevation: 8,
+  },
+  autocompleteHeaderBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  autocompleteHeaderHint: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  collapseSuggestionsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+  },
+  collapseSuggestionsText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#475569',
   },
   autocompleteRow: {
     flexDirection: 'row',
@@ -2045,66 +2097,66 @@ const styles = StyleSheet.create({
   },
   miniNavText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
   autocompleteAddTripBtn: {
-  backgroundColor: '#EFF6FF',
-  borderWidth: 1,
-  borderColor: '#BFDBFE',
-  paddingHorizontal: 8,
-  height: 30,
-  borderRadius: 15,
-  alignItems: 'center',
-  justifyContent: 'center',
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    paddingHorizontal: 8,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   autocompleteAddTripText: { fontSize: 11.5, fontWeight: '800', color: '#2563EB' },
   addTripIconBtn: {
-  width: 36,
-  height: 36,
-  borderRadius: 18,
-  backgroundColor: '#EFF6FF',
-  borderWidth: 1,
-  borderColor: '#BFDBFE',
-  alignItems: 'center',
-  justifyContent: 'center',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   miniAddTripBtn: {
-  backgroundColor: '#EFF6FF',
-  borderWidth: 1,
-  borderColor: '#BFDBFE',
-  paddingHorizontal: 7,
-  paddingVertical: 4,
-  borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: 10,
   },
   miniAddTripText: { color: '#2563EB', fontSize: 10.5, fontWeight: '800' },
   dayPickerBackdrop: {
-  flex: 1,
-  backgroundColor: 'rgba(15, 23, 42, 0.5)',
-  justifyContent: 'center',
-  padding: 24,
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'center',
+    padding: 24,
   },
   dayPickerCard: {
-  backgroundColor: '#FFFFFF',
-  borderRadius: 22,
-  padding: 20,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 20,
   },
   dayPickerTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
   dayPickerSub: { fontSize: 13, color: '#475569', marginTop: 4 },
   dayOptionBtn: {
-  flexDirection: 'row',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  backgroundColor: '#F8FAFC',
-  borderWidth: 1,
-  borderColor: '#E2E8F0',
-  borderRadius: 14,
-  paddingHorizontal: 14,
-  paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
   dayOptionText: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
   dayPickerCancelBtn: {
-  height: 42,
-  borderRadius: 12,
-  backgroundColor: '#F1F5F9',
-  alignItems: 'center',
-  justifyContent: 'center',
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   dayPickerCancelText: { fontSize: 14, fontWeight: '700', color: '#475569' },
 });

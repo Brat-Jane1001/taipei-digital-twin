@@ -2,7 +2,7 @@
  * BusKeypadScreen.js - 純白現代公車路線查詢（支援多語系 ＋ 關 DEMO 在台南實測附近站牌）
  */
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -118,15 +118,35 @@ export default function BusKeypadScreen({ navigation }) {
   const [allRoutes, setAllRoutes] = useState([]);
   const [nearbyStopInfo, setNearbyStopInfo] = useState(null);
   const [loadingNearby, setLoadingNearby] = useState(false);
+  const lastNavRef = useRef({ key: '', at: 0 });
 
-  // 非 DEMO 且實際 GPS 位於北台灣以外（例如台南）時，自動查 Tainan 驗證真實 GPS 附近站牌
   const isLocalTainan = !isDemo && safeCoords.latitude < 24.5;
   const nearbyQueryCity = isLocalTainan ? 'Tainan' : city;
 
   useEffect(() => {
-    BusService.getRoutes()
-      .then((res) => setAllRoutes(res.routes || []))
-      .catch(() => {});
+    let active = true;
+    const loadRoutesWithRetry = async () => {
+      try {
+        const res = await BusService.getRoutes();
+        if (active && Array.isArray(res?.routes) && res.routes.length > 0) {
+          setAllRoutes(res.routes);
+          return;
+        }
+      } catch (_) {}
+
+      await new Promise((r) => setTimeout(r, 800));
+      if (!active) return;
+      try {
+        const retryRes = await BusService.getRoutes();
+        if (active && Array.isArray(retryRes?.routes)) {
+          setAllRoutes(retryRes.routes);
+        }
+      } catch (_) {}
+    };
+    loadRoutesWithRetry();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const latKey = safeCoords.latitude.toFixed(3);
@@ -135,17 +155,33 @@ export default function BusKeypadScreen({ navigation }) {
   useEffect(() => {
     let cancelled = false;
     setLoadingNearby(true);
-    BusService.getNearbyStopArrivals(nearbyQueryCity, safeCoords.latitude, safeCoords.longitude)
-      .then((info) => {
-        if (!cancelled) setNearbyStopInfo(info);
-      })
-      .catch(() => {
-        if (!cancelled) setNearbyStopInfo(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingNearby(false);
-      });
 
+    const loadNearby = async () => {
+      try {
+        let info = await BusService.getNearbyStopArrivals(
+          nearbyQueryCity,
+          safeCoords.latitude,
+          safeCoords.longitude
+        );
+        if (!info && !cancelled) {
+          await new Promise((r) => setTimeout(r, 600));
+          if (!cancelled) {
+            info = await BusService.getNearbyStopArrivals(
+              nearbyQueryCity,
+              safeCoords.latitude,
+              safeCoords.longitude
+            );
+          }
+        }
+        if (!cancelled) setNearbyStopInfo(info);
+      } catch (_) {
+        if (!cancelled) setNearbyStopInfo(null);
+      } finally {
+        if (!cancelled) setLoadingNearby(false);
+      }
+    };
+
+    loadNearby();
     return () => {
       cancelled = true;
     };
@@ -178,6 +214,13 @@ export default function BusKeypadScreen({ navigation }) {
   const handleSearch = (targetRoute = routeText, targetCity = city) => {
     const clean = targetRoute.trim();
     if (!clean) return;
+    const navKey = `${targetCity}:${clean}`;
+    const now = Date.now();
+    if (lastNavRef.current.key === navKey && now - lastNavRef.current.at < 450) {
+      return;
+    }
+    lastNavRef.current = { key: navKey, at: now };
+
     navigation.navigate('MainExplore', {
       busRoute: {
         city: targetCity,
@@ -209,7 +252,6 @@ export default function BusKeypadScreen({ navigation }) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* 雙北切換 */}
         <View style={styles.segmentWrap}>
           <TouchableOpacity
             style={[styles.segmentBtn, city === 'Taipei' && styles.segmentBtnActive]}
@@ -229,7 +271,6 @@ export default function BusKeypadScreen({ navigation }) {
           </TouchableOpacity>
         </View>
 
-        {/* TDX 即時定位：距離最近的上車站牌與經過路線 */}
         <View style={styles.nearbyCard}>
           <View style={styles.nearbyHeader}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
@@ -279,7 +320,6 @@ export default function BusKeypadScreen({ navigation }) {
           )}
         </View>
 
-        {/* 路線輸入與匹配清單 */}
         <View style={styles.displayCard}>
           <View style={styles.displayLabelRow}>
             <View style={styles.cityTag}>
@@ -334,7 +374,6 @@ export default function BusKeypadScreen({ navigation }) {
           )}
         </View>
 
-        {/* 公車專用軟鍵盤 */}
         <View style={styles.keypadCard}>
           <ScrollView
             horizontal

@@ -656,22 +656,19 @@ export function useAppStore() {
     []
   );
 
+  // 切換或登入帳號時，以雲端帳號資料為準，不疊加前一個帳號的本地 KNN / 歷史紀錄
   const hydrateUserKnnFromCloud = useCallback((cloudData) => {
-    updateGlobalState((prev) => {
-      const mergedPrefs = { ...(cloudData?.knn_prefs || {}) };
-      Object.entries(prev.userPrefs || {}).forEach(([k, v]) => {
-        if (mergedPrefs[k] == null) mergedPrefs[k] = v;
-      });
-      return {
-        userPrefs: mergedPrefs,
-        swipeCount: Math.max(prev.swipeCount || 0, cloudData?.swipe_count || 0),
-        visitHistory:
-          Array.isArray(cloudData?.visit_history) && cloudData.visit_history.length > 0
-            ? cloudData.visit_history
-            : prev.visitHistory,
-      };
-    });
-    scheduleCloudKnnSync();
+    updateGlobalState(() => ({
+      userPrefs:
+        cloudData?.knn_prefs && typeof cloudData.knn_prefs === 'object'
+          ? { ...cloudData.knn_prefs }
+          : {},
+      swipeCount:
+        typeof cloudData?.swipe_count === 'number' ? cloudData.swipe_count : 0,
+      visitHistory: Array.isArray(cloudData?.visit_history)
+        ? cloudData.visit_history
+        : [],
+    }));
   }, []);
 
   const setDemoMode = useCallback((demoMode) => updateGlobalState({ demoMode: Boolean(demoMode) }), []);
@@ -699,9 +696,16 @@ export function useAppStore() {
   const setEvents = useCallback((events) => updateGlobalState({ events }), []);
   const setTripTitle = useCallback((tripTitle) => updateGlobalState({ tripTitle }), []);
 
+  // 登出時一併清空個人 KNN 偏好、滑卡次數與歷史紀錄，避免下一位登入者看到殘留資料
   const logoutUser = useCallback(async () => {
     if (syncTimer) clearTimeout(syncTimer);
-    globalState = { ...globalState, userProfile: null };
+    globalState = {
+      ...globalState,
+      userProfile: null,
+      userPrefs: {},
+      swipeCount: 0,
+      visitHistory: [],
+    };
     listeners.forEach((fn) => fn({ ...globalState }));
     const { events, demoMode, ...persistPayload } = globalState;
     try {
