@@ -353,13 +353,7 @@ const cityBadgeText = useMemo(() => {
                 {demoMode ? 'DEMO' : 'GPS'}
               </Text>
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.iconCircleBtn}
-              onPress={() => navigation.navigate('Events')}
-            >
-              <Ionicons name="notifications-outline" size={20} color="#0F172A" />
-            </TouchableOpacity>
+            
             <TouchableOpacity
               style={styles.avatarCircle}
               onPress={openProfileMenu}

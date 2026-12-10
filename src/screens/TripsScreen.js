@@ -21,216 +21,112 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAppStore } from '../store/appStore';
 import useUserLocation from '../hooks/useUserLocation';
 
-const MAPBOX_TOKEN =
-  'pk.eyJ1IjoiY29vbGVzdDEwMDEiLCJhIjoiY21uYmY2cnNpMHRiaDJxcTI4NHRmbnB2MSJ9.wFN8MhodEVQ04Rp17A4V8A';
+const BACKEND_BASE_URL = 'https://tpdgt.onrender.com';
 
-// 常見地標／公園／美食保底表：避免外部地理搜尋缺漏時搜不到熱門地點
-const FAMOUS_TAIWAN_PLACES = [
-  {
-    id: 'preset-daan-park',
-    name: '大安森林公園',
-    aliases: ['大安公園', '森林公園', 'daan park', 'daan forest park'],
-    address: '台北市大安區新生南路二段1號',
-    lat: 25.033006,
-    lng: 121.535461,
-  },
-  {
-    id: 'preset-din-tai-fung-xinyi',
-    name: '鼎泰豐 新生店',
-    aliases: ['鼎泰豐', 'dintaifung', 'din tai fung', '鼎泰豐新生'],
-    address: '台北市大安區信義路二段194號',
-    lat: 25.033565,
-    lng: 121.530576,
-  },
-  {
-    id: 'preset-din-tai-fung-101',
-    name: '鼎泰豐 台北101店',
-    aliases: ['鼎泰豐101', '101鼎泰豐'],
-    address: '台北市信義區市府路45號B1',
-    lat: 25.033964,
-    lng: 121.564468,
-  },
-  {
-    id: 'preset-taipei-101',
-    name: '臺北101',
-    aliases: ['台北101', '台北 101', '臺北 101', 'taipei 101', '101'],
-    address: '台北市信義區信義路五段7號',
-    lat: 25.033964,
-    lng: 121.564468,
-  },
-  {
-    id: 'preset-ximending',
-    name: '西門町',
-    aliases: ['西門', 'ximending'],
-    address: '台北市萬華區成都路',
-    lat: 25.042185,
-    lng: 121.508106,
-  },
-  {
-    id: 'preset-dadaocheng',
-    name: '大稻埕碼頭',
-    aliases: ['大稻埕', '迪化街'],
-    address: '台北市大同區民生西路底',
-    lat: 25.05743,
-    lng: 121.50945,
-  },
-  {
-    id: 'preset-chiang-kai-shek',
-    name: '中正紀念堂',
-    aliases: ['自由廣場', '中正紀念堂捷運站'],
-    address: '台北市中正區中山南路21號',
-    lat: 25.034632,
-    lng: 121.521869,
-  },
-  {
-    id: 'preset-huashan',
-    name: '華山1914文化創意產業園區',
-    aliases: ['華山', '華山文創', '華山1914'],
-    address: '台北市中正區八德路一段1號',
-    lat: 25.044162,
-    lng: 121.529464,
-  },
-  {
-    id: 'preset-songshan-cultural',
-    name: '松山文創園區',
-    aliases: ['松菸', '松山文創'],
-    address: '台北市信義區光復南路133號',
-    lat: 25.043652,
-    lng: 121.560602,
-  },
+// 與 MainExploreScreen 同步的大台北常見地標快取（含熱門美食與景點）
+const TAIPEI_PRESET_PLACES = [
+  { id: 'preset-101', name: '台北101', address: '臺北市信義區信義路五段7號', lat: 25.033964, lng: 121.564468 },
+  { id: 'preset-tps', name: '台北車站', address: '臺北市中正區北平西路3號', lat: 25.04776, lng: 121.517055 },
+  { id: 'preset-huashan', name: '華山1914文化創意產業園區', address: '臺北市中正區八德路一段1號', lat: 25.04413, lng: 121.529384 },
+  { id: 'preset-songshan', name: '松山文創園區', address: '臺北市信義區光復南路133號', lat: 25.043934, lng: 121.560586 },
+  { id: 'preset-ximen', name: '西門町 / 捷運西門站', address: '臺北市萬華區寶慶路32-1號', lat: 25.04209, lng: 121.508103 },
+  { id: 'preset-gongguan', name: '公館商圈 / 捷運公館站', address: '臺北市中正區羅斯福路四段64-1號', lat: 25.014908, lng: 121.534216 },
+  { id: 'preset-zhongshan', name: '捷運中山站 / 心中山線形公園', address: '臺北市大同區南京西路16號', lat: 25.052685, lng: 121.520392 },
+  { id: 'preset-xinyi', name: '信義威秀影城', address: '臺北市信義區松壽路20號', lat: 25.035568, lng: 121.566927 },
+  { id: 'preset-daan', name: '大安森林公園', address: '臺北市大安區新生南路二段1號', lat: 25.029659, lng: 121.536287 },
+  { id: 'preset-shilin', name: '士林夜市 / 捷運劍潭站', address: '臺北市士林區基河路101號', lat: 25.087925, lng: 121.524148 },
+  { id: 'preset-raohe', name: '饒河街觀光夜市', address: '臺北市松山區饒河街', lat: 25.050926, lng: 121.577531 },
+  { id: 'preset-tamsui', name: '淡水老街 / 捷運淡水站', address: '新北市淡水區中正路', lat: 25.167818, lng: 121.445561 },
+  { id: 'preset-banqiao', name: '板橋車站 / 新板特區', address: '新北市板橋區縣民大道二段7號', lat: 25.01425, lng: 121.46373 },
+  { id: 'preset-xindian', name: '碧潭風景區 / 捷運新店站', address: '新北市新店區北宜路一段', lat: 24.957853, lng: 121.537625 },
+  { id: 'preset-xiangshan', name: '象山親山步道', address: '臺北市信義區信義路五段150巷', lat: 25.02736, lng: 121.57078 },
+  { id: 'preset-miramar', name: '美麗華百樂園', address: '臺北市中山區敬業三路20號', lat: 25.083596, lng: 121.557536 },
+  { id: 'preset-dtf-xinyi', name: '鼎泰豐 新生店', address: '臺北市大安區信義路二段194號', lat: 25.033565, lng: 121.530576 },
+  { id: 'preset-dtf-101', name: '鼎泰豐 台北101店', address: '臺北市信義區市府路45號B1', lat: 25.033964, lng: 121.564468 },
 ];
 
-function normalizeTaipeiChars(str) {
+function normalizeQuery(str) {
   return String(str || '')
-    .replace(/台/g, '臺')
+    .replace(/臺/g, '台')
     .replace(/\s+/g, '')
     .toLowerCase();
-}
-
-function extractPlaceTitle(feature, fallback) {
-  const props = feature?.properties || {};
-  const rawName =
-    props.name ||
-    props.name_preferred ||
-    feature?.text_zh ||
-    feature?.text ||
-    fallback;
-  return String(rawName || fallback).trim();
-}
-
-function isGreaterTaipeiResult(place) {
-  const text = `${place.name} ${place.address}`;
-  return /台北|臺北|新北|基隆|信義|大安|中正|中山|萬華|松山|士林|北投|內湖|南港|文山|板橋|三重|中和|永和|新莊|新店|淡水|汐止/.test(
-    text
-  );
-}
-
-function scorePlaceMatch(place, normQ) {
-  const normName = normalizeTaipeiChars(place.name);
-  let score = 0;
-  if (normName === normQ) score += 100;
-  else if (normName.startsWith(normQ)) score += 60;
-  else if (normName.includes(normQ)) score += 40;
-
-  if (isGreaterTaipeiResult(place)) score += 20;
-  if (String(place.id || '').startsWith('preset-')) score += 10;
-  return score;
-}
-
-function matchPresetPlaces(cleanQuery) {
-  const normQ = normalizeTaipeiChars(cleanQuery);
-  if (!normQ) return [];
-  return FAMOUS_TAIWAN_PLACES.filter((p) => {
-    const candidates = [p.name, ...(p.aliases || [])].map(normalizeTaipeiChars);
-    return candidates.some((c) => c.includes(normQ) || normQ.includes(c));
-  }).map(({ aliases, ...rest }) => rest);
 }
 
 async function searchPlacesByName(query, proximityCoords) {
   const clean = query.trim();
   if (!clean) return [];
 
-  const normQ = normalizeTaipeiChars(clean);
-  const presetMatches = matchPresetPlaces(clean);
-  const prox = proximityCoords
-    ? `&proximity=${proximityCoords.longitude},${proximityCoords.latitude}`
-    : '&proximity=121.517,25.0478';
+  const qNorm = normalizeQuery(clean);
+  const anchorLat = proximityCoords?.latitude ?? 25.0478;
+  const anchorLng = proximityCoords?.longitude ?? 121.517;
 
-  const variantQueries = Array.from(
-    new Set([clean, clean.replace(/台/g, '臺'), clean.replace(/臺/g, '台')])
+  // 1. 內建熱門地標秒出
+  const presetMatches = TAIPEI_PRESET_PLACES.filter(
+    (p) =>
+      normalizeQuery(p.name).includes(qNorm) ||
+      normalizeQuery(p.address).includes(qNorm)
   );
 
-  const collected = [...presetMatches];
+  // 2. 優先呼叫後端 /api/geocode（與 MainExploreScreen 相同）
+  let remoteMatches = [];
+  try {
+    const res = await fetch(
+      `${BACKEND_BASE_URL}/api/geocode?q=${encodeURIComponent(clean)}&lat=${anchorLat}&lng=${anchorLng}`
+    );
+    if (res.ok) {
+      const json = await res.json().catch(() => null);
+      const list = Array.isArray(json?.data) ? json.data : [];
+      remoteMatches = list
+        .map((item, idx) => ({
+          id: `geo-${item.id || idx}`,
+          name: item.name || clean,
+          address: item.fullAddress || item.name || '台灣',
+          lat: Number(item.lat),
+          lng: Number(item.lng),
+        }))
+        .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng));
+    }
+  } catch (_) {}
 
-  // 1. 先查 OpenStreetMap Nominatim（對公園、餐廳、店家名稱較友善）
-  for (const qVariant of variantQueries.slice(0, 2)) {
+  // 3. 若後端無回傳，直連 Nominatim 備援
+  if (remoteMatches.length === 0) {
     try {
       const nomUrl =
-        `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=tw&limit=6&q=${encodeURIComponent(qVariant)}`;
-      const res = await fetch(nomUrl, {
-        headers: { 'Accept-Language': 'zh-TW', 'User-Agent': 'TaipeiNowApp/1.0' },
+        `https://nominatim.openstreetmap.org/search?format=json&countrycodes=tw&accept-language=zh-TW&limit=5&q=${encodeURIComponent(clean)}`;
+      const nr = await fetch(nomUrl, {
+        headers: { 'User-Agent': 'TaipeiDigitalTwinApp/1.0' },
       });
-      const list = await res.json();
-      if (Array.isArray(list)) {
-        for (let i = 0; i < list.length; i++) {
-          const item = list[i];
-          const addr = item.address || {};
-          const placeName =
-            item.name ||
-            addr.tourism ||
-            addr.amenity ||
-            addr.leisure ||
-            addr.shop ||
-            addr.restaurant ||
-            (item.display_name || '').split(',')[0] ||
-            clean;
-          collected.push({
-            id: `nom-${i}-${item.place_id}`,
-            name: String(placeName).trim(),
-            address: item.display_name || '',
-            lat: parseFloat(item.lat),
-            lng: parseFloat(item.lon),
-          });
-        }
+      if (nr.ok) {
+        const nj = await nr.json().catch(() => []);
+        remoteMatches = (Array.isArray(nj) ? nj : [])
+          .map((item, idx) => {
+            const parts = String(item.display_name || clean)
+              .split(',')
+              .map((s) => s.trim());
+            return {
+              id: `nom-${item.place_id || idx}`,
+              name: parts[0] || clean,
+              address: parts.slice(0, 3).join(' · '),
+              lat: Number(item.lat),
+              lng: Number(item.lon),
+            };
+          })
+          .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng));
       }
     } catch (_) {}
   }
 
-  // 2. 再補查 Mapbox POI / 地標 / 行政區
-  for (const qVariant of variantQueries.slice(0, 2)) {
-    try {
-      const poiUrl =
-        `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(qVariant)}.json` +
-        `?country=tw&language=zh-Hant&types=poi,place,locality,neighborhood&limit=6${prox}&access_token=${MAPBOX_TOKEN}`;
-      const res = await fetch(poiUrl);
-      const data = await res.json();
-      if (Array.isArray(data?.features)) {
-        for (const f of data.features) {
-          if (!Array.isArray(f.center) || f.center.length < 2) continue;
-          collected.push({
-            id: f.id,
-            name: extractPlaceTitle(f, clean),
-            address: f.place_name || '',
-            lat: Number(f.center[1]),
-            lng: Number(f.center[0]),
-          });
-        }
-      }
-    } catch (_) {}
+  // 合併去重，保留前 6 筆
+  const seen = new Set();
+  const merged = [];
+  for (const item of [...presetMatches, ...remoteMatches]) {
+    const key = normalizeQuery(item.name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+    if (merged.length >= 6) break;
   }
-
-  const uniqueMap = new Map();
-  for (const item of collected) {
-    if (!Number.isFinite(item.lat) || !Number.isFinite(item.lng)) continue;
-    const key = `${normalizeTaipeiChars(item.name)}-${item.lat.toFixed(3)}-${item.lng.toFixed(3)}`;
-    if (!uniqueMap.has(key)) {
-      uniqueMap.set(key, item);
-    }
-  }
-
-  return Array.from(uniqueMap.values())
-    .sort((a, b) => scorePlaceMatch(b, normQ) - scorePlaceMatch(a, normQ))
-    .slice(0, 6);
+  return merged;
 }
 
 export default function TripsScreen({ navigation }) {

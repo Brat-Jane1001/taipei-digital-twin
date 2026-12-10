@@ -38,6 +38,8 @@ const MEETUP_UI_I18N = {
     defaultDesc: '歡迎一起輕鬆交流認識新朋友！',
     hostBtn: '我是主揪',
     joinedBtn: '已報名參加',
+    joinedTag: '✓ 已報名',
+    leaveBtn: '取消報名',
     joinBtn: '報名參加',
     navBtn: '地圖導航前往',
     cancelPending: '撤回審核申請',
@@ -61,6 +63,8 @@ const MEETUP_UI_I18N = {
     defaultDesc: 'Join us for a relaxed hangout and meet new friends!',
     hostBtn: 'Hosting',
     joinedBtn: 'Joined',
+    joinedTag: '✓ Joined',
+    leaveBtn: 'Leave',
     joinBtn: 'Join Meetup',
     navBtn: 'Navigate',
     cancelPending: 'Cancel Request',
@@ -84,6 +88,8 @@ const MEETUP_UI_I18N = {
     defaultDesc: '気軽に交流して新しい友達を作りましょう！',
     hostBtn: '主催者',
     joinedBtn: '参加済み',
+    joinedTag: '✓ 参加済み',
+    leaveBtn: '参加キャンセル',
     joinBtn: '参加する',
     navBtn: 'マップで案内',
     cancelPending: '申請を取り消す',
@@ -107,6 +113,8 @@ const MEETUP_UI_I18N = {
     defaultDesc: '편하게 교류하고 새로운 친구를 만나보세요!',
     hostBtn: '호스트',
     joinedBtn: '참여 완료',
+    joinedTag: '✓ 참여 완료',
+    leaveBtn: '참여 취소',
     joinBtn: '참여하기',
     navBtn: '길안내',
     cancelPending: '신청 취소',
@@ -468,6 +476,29 @@ export default function MeetupsScreen({ navigation }) {
     }
   };
 
+  const handleLeaveMeetup = (item) => {
+    Alert.alert(
+      '取消報名',
+      `確定要取消參加「${item.title}」嗎？`,
+      [
+        { text: '先不要', style: 'cancel' },
+        {
+          text: '確定取消',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await MeetupService.leave(item.id);
+              await loadMeetups();
+              Alert.alert('已取消報名', `已退出「${item.title}」`);
+            } catch (err) {
+              Alert.alert('取消失敗', err?.message || '請稍後再試一次');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleNavigateToMeetup = (item) => {
     navigation.navigate('MainExplore', {
       navigateSpot: {
@@ -536,10 +567,17 @@ export default function MeetupsScreen({ navigation }) {
           {displayedList.map((item) => (
             <View key={item.id} style={styles.card}>
               <View style={styles.cardTopRow}>
-                <View style={styles.statusBadge}>
-                  <Text style={styles.statusBadgeText}>
-                    {item.status === 'pending' ? ui.badgePending : ui.badgeApproved}
-                  </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <View style={styles.statusBadge}>
+                    <Text style={styles.statusBadgeText}>
+                      {item.status === 'pending' ? ui.badgePending : ui.badgeApproved}
+                    </Text>
+                  </View>
+                  {item.status !== 'pending' && item.joined && !item.is_host && (
+                    <View style={styles.joinedStatusBadge}>
+                      <Text style={styles.joinedStatusText}>{ui.joinedTag}</Text>
+                    </View>
+                  )}
                 </View>
                 <Text style={styles.distanceText}>{ui.distLabel(item.distanceLabel)}</Text>
               </View>
@@ -572,36 +610,51 @@ export default function MeetupsScreen({ navigation }) {
               </View>
 
               <View style={styles.actionRow}>
-                  {item.status === 'pending' ? (
-                    <TouchableOpacity
-                      style={styles.joinBtn}
-                      onPress={() => handleCancelPending(item)}
-                    >
-                      <Ionicons name="close-circle-outline" size={16} color="#DC2626" />
-                      <Text style={[styles.joinBtnText, { color: '#DC2626' }]}>{ui.cancelPending}</Text>
-                    </TouchableOpacity>
-                  ) : (
-                    <>
+                {item.status === 'pending' ? (
+                  <TouchableOpacity
+                    style={styles.joinBtn}
+                    onPress={() => handleCancelPending(item)}
+                  >
+                    <Ionicons name="close-circle-outline" size={16} color="#DC2626" />
+                    <Text style={[styles.joinBtnText, { color: '#DC2626' }]}>{ui.cancelPending}</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <>
+                    {item.is_host ? (
+                      <View style={[styles.joinBtn, styles.hostDisabledBtn]}>
+                        <Ionicons name="star-outline" size={15} color="#64748B" />
+                        <Text style={[styles.joinBtnText, { color: '#64748B' }]}>
+                          {ui.hostBtn}
+                        </Text>
+                      </View>
+                    ) : item.joined ? (
+                      <TouchableOpacity
+                        style={styles.leaveBtn}
+                        onPress={() => handleLeaveMeetup(item)}
+                      >
+                        <Ionicons name="exit-outline" size={15} color="#DC2626" />
+                        <Text style={styles.leaveBtnText}>{ui.leaveBtn}</Text>
+                      </TouchableOpacity>
+                    ) : (
                       <TouchableOpacity
                         style={styles.joinBtn}
                         onPress={() => handleJoinMeetup(item)}
-                        disabled={item.joined || item.is_host}
                       >
                         <Ionicons name="hand-right-outline" size={15} color="#2563EB" />
-                        <Text style={styles.joinBtnText}>
-                          {item.is_host ? ui.hostBtn : item.joined ? ui.joinedBtn : ui.joinBtn}
-                        </Text>
+                        <Text style={styles.joinBtnText}>{ui.joinBtn}</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.navBtn}
-                        onPress={() => handleNavigateToMeetup(item)}
-                      >
-                        <Ionicons name="navigate" size={14} color="#FFFFFF" />
-                        <Text style={styles.navBtnText}>{ui.navBtn}</Text>
-                      </TouchableOpacity>
-                    </>
-                  )}
-                </View>
+                    )}
+
+                    <TouchableOpacity
+                      style={styles.navBtn}
+                      onPress={() => handleNavigateToMeetup(item)}
+                    >
+                      <Ionicons name="navigate" size={14} color="#FFFFFF" />
+                      <Text style={styles.navBtnText}>{ui.navBtn}</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+              </View>
             </View>
           ))}
         </ScrollView>
@@ -844,6 +897,32 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#0F172A',
   },
+  joinedStatusBadge: {
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  joinedStatusText: { fontSize: 11, fontWeight: '700', color: '#2563EB' },
+  hostDisabledBtn: {
+    backgroundColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
+  },
+  leaveBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  leaveBtnText: { fontSize: 13, fontWeight: '700', color: '#DC2626' },
   navBtnText: { fontSize: 13, fontWeight: '700', color: '#FFFFFF' },
   modalBackdrop: {
     flex: 1,
