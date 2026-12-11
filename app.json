@@ -24,6 +24,10 @@
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION"
       ]
     },
@@ -53,6 +57,12 @@
         "projectId": "65d0a9ce-4a5f-4352-b369-116293006334"
       }
     },
-    "owner": "godssonlieyou"
+    "owner": "godssonlieyou",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/65d0a9ce-4a5f-4352-b369-116293006334"
+    }
   }
 }

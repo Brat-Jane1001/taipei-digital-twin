@@ -777,15 +777,15 @@ export function useAppStore() {
 
   const recordSwipePreference = useCallback((tags, category, direction) => {
     const delta = direction === 'right' ? 1.5 : -1.0;
+    const cat = category === 'food' ? 'food' : 'spot';
     updateGlobalState((prev) => {
       const nextPrefs = { ...prev.userPrefs };
       (tags || []).forEach((tag) => {
-        nextPrefs[tag] = (nextPrefs[tag] || 0) + delta;
+        const scopedKey = `${cat}::${tag}`;
+        nextPrefs[scopedKey] = (Number(nextPrefs[scopedKey]) || 0) + delta;
       });
-      if (category) {
-        const catKey = `cat:${category}`;
-        nextPrefs[catKey] = (nextPrefs[catKey] || 0) + delta;
-      }
+      const countKey = `meta::count:${cat}`;
+      nextPrefs[countKey] = (Number(nextPrefs[countKey]) || 0) + 1;
       return {
         userPrefs: nextPrefs,
         swipeCount: prev.swipeCount + 1,

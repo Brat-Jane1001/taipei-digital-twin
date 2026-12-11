@@ -28,6 +28,7 @@ import {
 import useUserLocation from '../hooks/useUserLocation';
 import { fetchCurrentWeather } from '../services/LiveWeather';
 import MeetupService from '../services/MeetupService';
+import { resetDeviceId } from '../services/DeviceService';
 
 const VOLUMES = [
   { value: 0.0, label: '靜音' },
@@ -238,6 +239,7 @@ const cityBadgeText = useMemo(() => {
   setDrawerOpen(false);
   Speech.stop();
   await logoutUser();
+  await resetDeviceId();
   navigation.reset({
     index: 0,
     routes: [{ name: 'Login' }],
@@ -353,7 +355,7 @@ const cityBadgeText = useMemo(() => {
                 {demoMode ? 'DEMO' : 'GPS'}
               </Text>
             </TouchableOpacity>
-            
+
             <TouchableOpacity
               style={styles.avatarCircle}
               onPress={openProfileMenu}
@@ -401,13 +403,9 @@ const cityBadgeText = useMemo(() => {
             <View style={styles.activityChipsRow}>
               <Text style={styles.activityPrefix}>{t.suitablePrefix}</Text>
               {localizedWeather.acts.map((act, idx) => (
-                <TouchableOpacity
-                  key={idx}
-                  style={styles.activityChip}
-                  onPress={() => navigation.navigate('MainExplore')}
-                >
+                <View key={idx} style={styles.activityChip}>
                   <Text style={styles.activityChipText}>{act}</Text>
-                </TouchableOpacity>
+                </View>
               ))}
             </View>
           </View>

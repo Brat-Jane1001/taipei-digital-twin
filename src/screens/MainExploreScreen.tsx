@@ -94,41 +94,54 @@ function computeWeatherAwareKNNScore(
   item: any,
   weatherCondition: 'rain' | 'hot' | 'pleasant'
 ): { score: number; weatherMatched: boolean } {
-  const keys = Object.keys(userVector);
-  const features = [...(item.tags || []), `cat:${item.category}`];
+  const cat = item.category === 'food' ? 'food' : 'spot';
+  const prefix = `${cat}::`;
+  const features = (item.tags || []).map((tag: string) => `${prefix}${tag}`);
 
   let dot = 0;
   let normUser = 0;
-  for (const k of keys) {
-    const w = Number(userVector[k]) || 0;
+  for (const [k, rawVal] of Object.entries(userVector || {})) {
+    if (!k.startsWith(prefix)) continue;
+    const w = Number(rawVal) || 0;
     normUser += w * w;
-    if (features.includes(k) && w > 0) {
-      dot += w * 1;
+    if (features.includes(k)) {
+      // 喜歡的特徵加分，略過的特徵微幅扣分
+      dot += w > 0 ? w : w * 0.35;
     }
   }
 
-  const baseCosine =
-    dot > 0 && normUser > 0 ? dot / (Math.sqrt(normUser) * Math.sqrt(features.length)) : 0;
+  const rawCosine =
+    normUser > 0 && features.length > 0
+      ? dot / (Math.sqrt(normUser) * Math.sqrt(features.length))
+      : 0;
+  const baseCosine = Math.max(0, rawCosine);
 
   let weatherBonus = 0;
   let weatherMatched = false;
 
   if (weatherCondition === 'rain' || weatherCondition === 'hot') {
     if (item.environment === 'indoor') {
-      weatherBonus = 0.35;
+      weatherBonus = 0.18;
       weatherMatched = true;
     } else {
-      weatherBonus = -0.25;
+      weatherBonus = -0.15;
     }
   } else {
     if (item.environment === 'outdoor') {
-      weatherBonus = 0.22;
+      weatherBonus = 0.14;
       weatherMatched = true;
     }
   }
 
+  // 加入微幅評分與距離加權（各最多 +0.06），避免同標籤地點分數完全相同
+  const ratingVal = Number(item.googleRating) || 4.0;
+  const ratingBonus = Math.min(0.06, Math.max(0, (ratingVal - 4.0) * 0.06));
+
+  const distVal = Number.isFinite(Number(item.distance_km)) ? Number(item.distance_km) : 1.5;
+  const proximityBonus = Math.max(0, 1 - distVal / 3.5) * 0.06;
+
   return {
-    score: baseCosine + weatherBonus,
+    score: baseCosine * 0.7 + weatherBonus + ratingBonus + proximityBonus,
     weatherMatched,
   };
 }
@@ -393,7 +406,7 @@ export default function MainExploreScreen({ navigation, route }: Props) {
       );
 
       setApprovedMeetups(approved);
-      mapRef.current?.setMeetups?.(approved);
+      mapRef.current?.setMeetups?.(approved.filter((m: any) => m.joined || m.is_host));
     } catch (_) {
       setApprovedMeetups([]);
     } finally {
@@ -548,7 +561,7 @@ export default function MainExploreScreen({ navigation, route }: Props) {
   }, [dbPlaces, anchorLat, anchorLng]);
 
   const unifiedPoolRef = useRef<any[]>([]);
-  unifiedPoolRef.current = [...meetupCards, ...spotAndFoodCards];
+  unifiedPoolRef.current = spotAndFoodCards;
 
   const busRoutesRef = useRef<any[]>([]);
   busRoutesRef.current = busRoutesCache;
@@ -742,7 +755,6 @@ export default function MainExploreScreen({ navigation, route }: Props) {
     () => [
       { id: 'spot', label: t.catSpot, icon: 'business-outline' as const },
       { id: 'food', label: t.catFood, icon: 'restaurant-outline' as const },
-      { id: 'event', label: t.catEvent, icon: 'sparkles-outline' as const },
     ],
     [t]
   );
@@ -844,7 +856,7 @@ export default function MainExploreScreen({ navigation, route }: Props) {
       Boolean(trackedBusRoute?.name) &&
       trimmed.toLowerCase() === String(trackedBusRoute?.name || '').toLowerCase();
     const q = isTrackingCurrentRoute ? '' : trimmed.toLowerCase();
-    const sourcePool = activeCategory === 'event' ? meetupCards : spotAndFoodCards;
+    const sourcePool = spotAndFoodCards;
 
     return sourcePool.filter((item) => {
       const matchCat = item.category === activeCategory;
@@ -887,6 +899,7 @@ export default function MainExploreScreen({ navigation, route }: Props) {
       if (!currentCard) return;
       recordSwipePreference(currentCard.tags || [], currentCard.category, direction);
       setCardIndex((idx) => idx + 1);
+      setReshuffleTick(0);
     },
     [currentCard, recordSwipePreference]
   );
@@ -928,16 +941,26 @@ export default function MainExploreScreen({ navigation, route }: Props) {
     [currentCard]
   );
 
-  const aiRecommendations = useMemo(() => {
+const activeCatKey = activeCategory === 'food' ? 'food' : 'spot';
+  const activeCatPrefix = `${activeCatKey}::`;
+  const categorySwipeCount = Number(userPrefs?.[`meta::count:${activeCatKey}`]) || 0;
+  const hasCategoryPositivePref = useMemo(
+    () =>
+      Object.entries(userPrefs || {}).some(
+        ([k, v]) => k.startsWith(activeCatPrefix) && Number(v) > 0
+      ),
+    [userPrefs, activeCatPrefix]
+  );
+
+    const aiRecommendations = useMemo(() => {
     const eligiblePool = spotAndFoodCards.filter(
       (item) =>
+        item.category === activeCatKey &&
         (item.googleRating || 0) >= MIN_QUALITY_RATING &&
         item.id !== currentCard?.id
     );
 
-    const hasPositivePref = Object.values(userPrefs || {}).some((v) => Number(v) > 0);
-
-    if (!hasPositivePref) {
+    if (!hasCategoryPositivePref) {
       const weatherPreferred = eligiblePool.filter((item) =>
         weather.condition === 'rain' || weather.condition === 'hot'
           ? item.environment === 'indoor'
@@ -956,14 +979,14 @@ export default function MainExploreScreen({ navigation, route }: Props) {
         }));
     }
 
-    return eligiblePool
+    const sorted = eligiblePool
       .map((item) => {
         const { score, weatherMatched } = computeWeatherAwareKNNScore(
           userPrefs,
           item,
           weather.condition
         );
-        const matchPercent = Math.min(99, Math.max(64, Math.round(62 + score * 36)));
+        const matchPercent = Math.min(98, Math.max(60, Math.round(58 + score * 40)));
         return {
           ...item,
           isRandom: false,
@@ -972,9 +995,23 @@ export default function MainExploreScreen({ navigation, route }: Props) {
           matchPercent,
         };
       })
-      .sort((a, b) => b.simScore - a.simScore)
-      .slice(0, 3);
-  }, [spotAndFoodCards, userPrefs, currentCard, weather.condition, reshuffleTick]);
+      .sort((a, b) => b.simScore - a.simScore || a.distance_km - b.distance_km);
+
+    // 取該分類 KNN 分數最高的前 12 名作為推薦池，按「換一批」時每 3 筆輪播切換
+    const topPool = sorted.slice(0, Math.min(sorted.length, 12));
+    if (topPool.length <= 3) return topPool;
+
+    const start = (reshuffleTick * 3) % topPool.length;
+    return Array.from({ length: 3 }, (_, i) => topPool[(start + i) % topPool.length]);
+  }, [
+    spotAndFoodCards,
+    activeCatKey,
+    hasCategoryPositivePref,
+    userPrefs,
+    currentCard,
+    weather.condition,
+    reshuffleTick,
+  ]);
 
   const toggleAudioGuide = () => {
     if (!currentCard) return;
@@ -1223,6 +1260,7 @@ export default function MainExploreScreen({ navigation, route }: Props) {
                     onPress={() => {
                       setActiveCategory(cat.id);
                       setCardIndex(0);
+                      setReshuffleTick(0);
                       setTrackedBusRoute(null);
                       mapRef.current?.clearBuses?.();
                       if (cat.id === 'event') {
@@ -1321,33 +1359,7 @@ export default function MainExploreScreen({ navigation, route }: Props) {
           <BottomSheetScrollView contentContainerStyle={styles.sheetContent}>
             {!currentCard ? (
               <View style={{ paddingVertical: 28, alignItems: 'center', gap: 10 }}>
-                {activeCategory === 'event' ? (
-                  isLoadingMeetups ? (
-                    <>
-                      <ActivityIndicator size="small" color="#7C3AED" />
-                      <Text style={{ fontSize: 13, color: '#64748B', fontWeight: '600' }}>
-                        正在檢查已審核通過的揪團活動...
-                      </Text>
-                    </>
-                  ) : (
-                    <>
-                      <Ionicons name="people-outline" size={28} color="#94A3B8" />
-                      <Text style={{ fontSize: 13.5, color: '#334155', fontWeight: '700' }}>
-                        目前尚無經後端審核通過的揪團活動
-                      </Text>
-                      <Text style={{ fontSize: 12, color: '#64748B', textAlign: 'center' }}>
-                        用戶發起 Meetup 並通過後端 Approve 後，會自動顯示於此分頁與地圖上
-                      </Text>
-                      <TouchableOpacity
-                        style={[styles.retryBtn, { backgroundColor: '#7C3AED' }]}
-                        onPress={loadApprovedMeetups}
-                      >
-                        <Ionicons name="refresh" size={14} color="#FFFFFF" />
-                        <Text style={styles.retryBtnText}>重新整理活動</Text>
-                      </TouchableOpacity>
-                    </>
-                  )
-                ) : isLoadingPlaces ? (
+                {isLoadingPlaces ? (
                   <>
                     <ActivityIndicator size="small" color="#2563EB" />
                     <Text style={{ fontSize: 13, color: '#64748B', fontWeight: '600' }}>
@@ -1467,54 +1479,13 @@ export default function MainExploreScreen({ navigation, route }: Props) {
                         <Ionicons name="close" size={16} color="#64748B" />
                         <Text style={styles.passLightText}>{t.skipBtn}</Text>
                       </TouchableOpacity>
-                      {currentCard.category === 'event' ? (
-                        <TouchableOpacity
-                          style={[
-                            styles.likeLightBtn,
-                            (currentCard.isHost || currentCard.joined) && {
-                              backgroundColor: '#ECFDF5',
-                              borderColor: '#A7F3D0',
-                            },
-                          ]}
-                          disabled={currentCard.isHost || currentCard.joined}
-                          onPress={() => handleJoinMeetupFromMap(currentCard)}
-                        >
-                          <Ionicons
-                            name={
-                              currentCard.isHost || currentCard.joined
-                                ? 'checkmark-circle'
-                                : 'hand-right-outline'
-                            }
-                            size={15}
-                            color={currentCard.isHost || currentCard.joined ? '#059669' : '#2563EB'}
-                          />
-                          <Text
-                            style={[
-                              styles.likeLightText,
-                              (currentCard.isHost || currentCard.joined) && { color: '#059669' },
-                            ]}
-                          >
-                            {(() => {
-                              const btnDict: Record<string, { host: string; joined: string; join: string }> = {
-                                'zh-TW': { host: '我是主揪', joined: '已報名參加', join: '報名參加' },
-                                'en-US': { host: 'Hosting', joined: 'Joined', join: 'Join Meetup' },
-                                'ja-JP': { host: '主催者', joined: '参加済み', join: '参加する' },
-                                'ko-KR': { host: '호스트', joined: '참여 완료', join: '참여하기' },
-                              };
-                              const d = btnDict[language] || btnDict['zh-TW'];
-                              return currentCard.isHost ? d.host : currentCard.joined ? d.joined : d.join;
-                            })()}
-                          </Text>
-                        </TouchableOpacity>
-                      ) : (
-                        <TouchableOpacity
-                          style={styles.likeLightBtn}
-                          onPress={() => triggerSwipe('right')}
-                        >
-                          <Ionicons name="heart" size={15} color="#2563EB" />
-                          <Text style={styles.likeLightText}>{t.likeBtn}</Text>
-                        </TouchableOpacity>
-                      )}
+                      <TouchableOpacity
+                        style={styles.likeLightBtn}
+                        onPress={() => triggerSwipe('right')}
+                      >
+                        <Ionicons name="heart" size={15} color="#2563EB" />
+                        <Text style={styles.likeLightText}>{t.likeBtn}</Text>
+                      </TouchableOpacity>
                     </View>
                   </Animated.View>
                 )}
@@ -1525,9 +1496,9 @@ export default function MainExploreScreen({ navigation, route }: Props) {
                       <View style={styles.aiPill}>
                         <Ionicons name="sparkles" size={13} color="#2563EB" />
                         <Text style={styles.aiPillText} numberOfLines={1}>
-                          {swipeCount === 0
-                            ? 'AI 智慧為您推薦'
-                            : `AI 個人化精選 (${swipeCount})`}
+                          {!hasCategoryPositivePref
+                            ? `AI 智慧${activeCatKey === 'food' ? t.catFood : t.catSpot}推薦`
+                            : `AI 個人化${activeCatKey === 'food' ? t.catFood : t.catSpot}精選 (${categorySwipeCount})`}
                         </Text>
                       </View>
                       <TouchableOpacity

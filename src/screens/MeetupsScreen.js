@@ -20,6 +20,7 @@ import useUserLocation from '../hooks/useUserLocation';
 import { useAppStore, DEMO_TAIPEI_STATION } from '../store/appStore';
 
 const BACKEND_BASE_URL = 'https://tpdgt.onrender.com';
+
 const MEETUP_UI_I18N = {
   'zh-TW': {
     title: '社群揪團 Meetup',
@@ -45,6 +46,20 @@ const MEETUP_UI_I18N = {
     cancelPending: '撤回審核申請',
     modalTitle: '發起線下揪團 Meetup',
     submit: '送出審核（核准後顯示於地圖）',
+    labelTitle: '活動主題 *',
+    phTitle: '例如：台北101美食聚會 / 華山咖啡語言交換',
+    labelLoc: '集合地點 *（輸入關鍵字選擇正確地址）',
+    phLoc: '搜尋地標或地址，例如：台北101、華山文創...',
+    lockedCoord: '✅ 已鎖定座標',
+    labelDate: '活動日期 *',
+    labelTime: '開始時間（24小時制）',
+    phTime: '例如 19:30',
+    labelMax: '人數上限',
+    labelDesc: '活動簡介',
+    phDesc: '簡單說明聚會內容、語言或注意事項...',
+    today: '今天',
+    tomorrow: '明天',
+    weeks: ['日', '一', '二', '三', '四', '五', '六'],
   },
   'en-US': {
     title: 'Community Meetups',
@@ -70,6 +85,20 @@ const MEETUP_UI_I18N = {
     cancelPending: 'Cancel Request',
     modalTitle: 'Host a Meetup',
     submit: 'Submit for Review',
+    labelTitle: 'Event Title *',
+    phTitle: 'e.g., Taipei 101 Food Walk / Coffee Exchange',
+    labelLoc: 'Meeting Point * (Search & select)',
+    phLoc: 'Search landmark or address, e.g., Taipei 101...',
+    lockedCoord: '✅ Location Locked',
+    labelDate: 'Date *',
+    labelTime: 'Start Time (24h)',
+    phTime: 'e.g., 19:30',
+    labelMax: 'Max People',
+    labelDesc: 'Description',
+    phDesc: 'Briefly describe the meetup, language, or notes...',
+    today: 'Today',
+    tomorrow: 'Tomorrow',
+    weeks: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   },
   'ja-JP': {
     title: '街歩きミートアップ',
@@ -95,6 +124,20 @@ const MEETUP_UI_I18N = {
     cancelPending: '申請を取り消す',
     modalTitle: '新しいミートアップを募集',
     submit: '審査に送信する',
+    labelTitle: 'イベント名 *',
+    phTitle: '例：台北101グルメ会 / 華山カフェ交流',
+    labelLoc: '集合場所 *（キーワードで検索して選択）',
+    phLoc: 'ランドマークや住所を検索（例：台北101）',
+    lockedCoord: '✅ 座標を確定しました',
+    labelDate: '開催日 *',
+    labelTime: '開始時間（24時間制）',
+    phTime: '例：19:30',
+    labelMax: '定員',
+    labelDesc: 'イベント概要',
+    phDesc: '内容や使用言語、注意事項などを簡単に記入...',
+    today: '今日',
+    tomorrow: '明日',
+    weeks: ['日', '月', '火', '水', '木', '金', '土'],
   },
   'ko-KR': {
     title: '커뮤니티 동행 모임',
@@ -120,10 +163,42 @@ const MEETUP_UI_I18N = {
     cancelPending: '신청 취소',
     modalTitle: '새 모임 만들기',
     submit: '승인 요청 제출',
+    labelTitle: '모임 제목 *',
+    phTitle: '예: 타이베이 101 맛집 투어 / 카페 언어 교환',
+    labelLoc: '집합 장소 * (검색 후 선택)',
+    phLoc: '랜드마크나 주소 검색 (예: 타이베이 101)',
+    lockedCoord: '✅ 위치 확정됨',
+    labelDate: '모임 날짜 *',
+    labelTime: '시작 시간 (24시간제)',
+    phTime: '예: 19:30',
+    labelMax: '최대 인원',
+    labelDesc: '모임 소개',
+    phDesc: '모임 내용, 사용 언어, 안내 사항 등을 적어주세요...',
+    today: '오늘',
+    tomorrow: '내일',
+    weeks: ['일', '월', '화', '수', '목', '금', '토'],
   },
 };
 
-// 大台北常見集合地標內建快取（保證零網路延遲、Render 休眠或未更新時也能秒出下拉選單）
+const PRESET_I18N_NAMES = {
+  'preset-101': { 'zh-TW': '台北101', 'en-US': 'Taipei 101', 'ja-JP': '台北101', 'ko-KR': '타이베이 101' },
+  'preset-tps': { 'zh-TW': '台北車站', 'en-US': 'Taipei Main Station', 'ja-JP': '台北駅', 'ko-KR': '타이베이역' },
+  'preset-huashan': { 'zh-TW': '華山1914文化創意產業園區', 'en-US': 'Huashan 1914 Creative Park', 'ja-JP': '華山1914文化創意園区', 'ko-KR': '화산 1914 창의문화원구' },
+  'preset-songshan': { 'zh-TW': '松山文創園區', 'en-US': 'Songshan Cultural Park', 'ja-JP': '松山文創園区', 'ko-KR': '송산 문창원구' },
+  'preset-ximen': { 'zh-TW': '西門町 / 捷運西門站', 'en-US': 'Ximending / MRT Ximen', 'ja-JP': '西門町 / 地下鉄西門駅', 'ko-KR': '시먼딩 / 시먼역' },
+  'preset-gongguan': { 'zh-TW': '公館商圈 / 捷運公館站', 'en-US': 'Gongguan / MRT Gongguan', 'ja-JP': '公館商圏 / 地下鉄公館駅', 'ko-KR': '공관 상권 / 공관역' },
+  'preset-zhongshan': { 'zh-TW': '捷運中山站 / 心中山線形公園', 'en-US': 'MRT Zhongshan / Linear Park', 'ja-JP': '地下鉄中山駅 / 心中山線形公園', 'ko-KR': '중산역 / 신중산 선형공원' },
+  'preset-xinyi': { 'zh-TW': '信義威秀影城', 'en-US': 'Vieshow Cinemas Xinyi', 'ja-JP': '信義威秀影城', 'ko-KR': '신이 비쇼 시네마' },
+  'preset-daan': { 'zh-TW': '大安森林公園', 'en-US': 'Daan Forest Park', 'ja-JP': '大安森林公園', 'ko-KR': '다안 삼림공원' },
+  'preset-shilin': { 'zh-TW': '士林夜市 / 捷運劍潭站', 'en-US': 'Shilin Night Market', 'ja-JP': '士林夜市 / 地下鉄剣潭駅', 'ko-KR': '스린 야시장 / 젠탄역' },
+  'preset-raohe': { 'zh-TW': '饒河街觀光夜市', 'en-US': 'Raohe Night Market', 'ja-JP': '饒河街観光夜市', 'ko-KR': '라오허제 야시장' },
+  'preset-tamsui': { 'zh-TW': '淡水老街 / 捷運淡水站', 'en-US': 'Tamsui Old Street', 'ja-JP': '淡水老街 / 地下鉄淡水駅', 'ko-KR': '단수이 라오제 / 단수이역' },
+  'preset-banqiao': { 'zh-TW': '板橋車站 / 新板特區', 'en-US': 'Banqiao Station', 'ja-JP': '板橋駅', 'ko-KR': '반차오역' },
+  'preset-xindian': { 'zh-TW': '碧潭風景區 / 捷運新店站', 'en-US': 'Bitan Scenic Area', 'ja-JP': '碧潭風景区 / 地下鉄新店駅', 'ko-KR': '비탄 풍경구 / 신뎬역' },
+  'preset-xiangshan': { 'zh-TW': '象山親山步道', 'en-US': 'Elephant Mountain Trail', 'ja-JP': '象山ハイキングコース', 'ko-KR': '샹산 등산로' },
+  'preset-miramar': { 'zh-TW': '美麗華百樂園', 'en-US': 'Miramar Entertainment Park', 'ja-JP': '美麗華百楽園', 'ko-KR': '미라마 엔터테인먼트 파크' },
+};
+
 const TAIPEI_PRESET_PLACES = [
   { id: 'preset-101', name: '台北101', fullAddress: '台北101 · 臺北市信義區信義路五段7號', lat: 25.033964, lng: 121.564468 },
   { id: 'preset-tps', name: '台北車站', fullAddress: '台北車站 · 臺北市中正區北平西路3號', lat: 25.04776, lng: 121.517055 },
@@ -157,32 +232,28 @@ function calcDistanceKm(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function parseStartsAtISO(inputText) {
+function getNext7Days(ui) {
+  const days = [];
+  const weekNames = ui?.weeks || ['日', '一', '二', '三', '四', '五', '六'];
   const now = new Date();
-  const minValid = new Date(now.getTime() + 45 * 60 * 1000);
-  const raw = String(inputText || '').trim();
-
-  const timeMatch = raw.match(/(\d{1,2})\s*[:：]\s*(\d{2})/);
-  if (timeMatch) {
-    const hh = Math.min(23, Math.max(0, parseInt(timeMatch[1], 10)));
-    const mm = Math.min(59, Math.max(0, parseInt(timeMatch[2], 10)));
-    const candidate = new Date(now);
-    if (raw.includes('明')) {
-      candidate.setDate(candidate.getDate() + 1);
-    }
-    candidate.setHours(hh, mm, 0, 0);
-    if (candidate.getTime() < now.getTime() + 35 * 60 * 1000) {
-      candidate.setDate(candidate.getDate() + 1);
-    }
-    return candidate.toISOString();
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(now);
+    d.setDate(now.getDate() + i);
+    const label =
+      i === 0
+        ? (ui?.today || '今天')
+        : i === 1
+        ? (ui?.tomorrow || '明天')
+        : `${d.getMonth() + 1}/${d.getDate()}(${weekNames[d.getDay()]})`;
+    days.push({
+      offset: i,
+      label,
+      year: d.getFullYear(),
+      month: d.getMonth(),
+      date: d.getDate(),
+    });
   }
-
-  const direct = new Date(raw);
-  if (!Number.isNaN(direct.getTime()) && direct.getTime() >= now.getTime() + 35 * 60 * 1000) {
-    return direct.toISOString();
-  }
-
-  return new Date(Math.max(minValid.getTime(), now.getTime() + 2 * 3600 * 1000)).toISOString();
+  return days;
 }
 
 function formatDisplayTime(item) {
@@ -201,24 +272,29 @@ function formatDisplayTime(item) {
   return item.time || '近期舉辦';
 }
 
-function matchLocalPresets(query) {
+function matchLocalPresets(query, lang = 'zh-TW') {
   const q = String(query || '').trim().toLowerCase().replace(/\s+/g, '');
   if (!q) return [];
   return TAIPEI_PRESET_PLACES.filter((p) => {
-    const n = p.name.toLowerCase().replace(/\s+/g, '');
-    const a = p.fullAddress.toLowerCase().replace(/\s+/g, '');
-    return n.includes(q) || a.includes(q);
+    const localized = PRESET_I18N_NAMES[p.id]?.[lang] || p.name;
+    const pool = [p.name, p.fullAddress, localized].join(' ').toLowerCase().replace(/\s+/g, '');
+    return pool.includes(q);
+  }).map((p) => {
+    const localized = PRESET_I18N_NAMES[p.id]?.[lang] || p.name;
+    return {
+      ...p,
+      name: localized,
+      fullAddress: localized !== p.name ? `${localized} (${p.name})` : p.fullAddress,
+    };
   });
 }
 
-// 三層保底台灣地址搜尋：內建快取 + Render /api/geocode + OpenStreetMap Nominatim 直連
-async function geocodeTaiwanPlace(query, proximityCoords) {
+async function geocodeTaiwanPlace(query, proximityCoords, lang = 'zh-TW') {
   const q = String(query || '').trim();
   if (!q) return [];
 
-  const presetHits = matchLocalPresets(q);
+  const presetHits = matchLocalPresets(q, lang);
 
-  // 1. 嘗試呼叫後端 /api/geocode（設 3.5 秒超時避免卡住）
   try {
     const ctrl = new AbortController();
     const tid = setTimeout(() => ctrl.abort(), 3500);
@@ -246,10 +322,9 @@ async function geocodeTaiwanPlace(query, proximityCoords) {
     }
   } catch (_) {}
 
-  // 2. 直連 OpenStreetMap Nominatim（無需後端也能查全台灣任何路名、店家、捷運站）
   try {
     const nomUrl =
-      `https://nominatim.openstreetmap.org/search?format=json&countrycodes=tw&accept-language=zh-TW&limit=6&q=${encodeURIComponent(q)}`;
+      `https://nominatim.openstreetmap.org/search?format=json&countrycodes=tw&accept-language=${encodeURIComponent(lang)}&limit=6&q=${encodeURIComponent(q)}`;
     const nr = await fetch(nomUrl, {
       headers: { 'User-Agent': 'TaipeiDigitalTwinApp/1.0' },
     });
@@ -302,7 +377,9 @@ export default function MeetupsScreen({ navigation }) {
   const [placeSuggestions, setPlaceSuggestions] = useState([]);
   const [searchingPlace, setSearchingPlace] = useState(false);
 
-  const [timeText, setTimeText] = useState('今晚 19:30');
+  const dateOptions = useMemo(() => getNext7Days(ui), [modalVisible, ui]);
+  const [selectedDayOffset, setSelectedDayOffset] = useState(0);
+  const [timeText, setTimeText] = useState('19:30');
   const [maxPeople, setMaxPeople] = useState('4');
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -327,7 +404,6 @@ export default function MeetupsScreen({ navigation }) {
     }, [loadMeetups])
   );
 
-// 輸入地點立刻顯示內建地標 + 非同步補全全台地址
   useEffect(() => {
     const q = locationQuery.trim();
     if (!modalVisible || !q) {
@@ -339,7 +415,7 @@ export default function MeetupsScreen({ navigation }) {
       return;
     }
 
-    const instantHits = matchLocalPresets(q);
+    const instantHits = matchLocalPresets(q, language);
     if (instantHits.length > 0) {
       setPlaceSuggestions(instantHits);
     }
@@ -348,7 +424,7 @@ export default function MeetupsScreen({ navigation }) {
     const timer = setTimeout(async () => {
       setSearchingPlace(true);
       try {
-        const list = await geocodeTaiwanPlace(q, safeCoords);
+        const list = await geocodeTaiwanPlace(q, safeCoords, language);
         if (!cancelled) {
           setPlaceSuggestions(list);
         }
@@ -362,7 +438,7 @@ export default function MeetupsScreen({ navigation }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [locationQuery, selectedPlace, modalVisible, safeCoords.latitude, safeCoords.longitude]);
+  }, [locationQuery, selectedPlace, modalVisible, safeCoords.latitude, safeCoords.longitude, language]);
 
   const enrichItem = useCallback(
     (item) => {
@@ -396,13 +472,19 @@ export default function MeetupsScreen({ navigation }) {
 
   const handleCreateMeetup = async () => {
     if (title.trim().length < 3) {
-      Alert.alert('活動名稱太短', '請輸入至少 3 個字，例如：台北101美食聚會');
+      Alert.alert(
+        language === 'zh-TW' ? '活動名稱太短' : 'Title Too Short',
+        language === 'zh-TW' ? '請輸入至少 3 個字，例如：台北101美食聚會' : 'Please enter at least 3 characters.'
+      );
       return;
     }
 
     const rawLoc = locationQuery.trim();
     if (!rawLoc) {
-      Alert.alert('請輸入集合地點', '請在集合地點搜尋列輸入地標或地址並點選正確位置');
+      Alert.alert(
+        language === 'zh-TW' ? '請輸入集合地點' : 'Location Required',
+        language === 'zh-TW' ? '請在集合地點搜尋列輸入地標或地址並點選正確位置' : 'Please search and select a meeting point.'
+      );
       return;
     }
 
@@ -411,18 +493,44 @@ export default function MeetupsScreen({ navigation }) {
       let targetPlace = selectedPlace;
 
       if (!targetPlace) {
-        const matches = await geocodeTaiwanPlace(rawLoc, safeCoords);
+        const matches = await geocodeTaiwanPlace(rawLoc, safeCoords, language);
         if (matches.length > 0) {
           targetPlace = matches[0];
         } else {
           setSubmitting(false);
-          Alert.alert('找不到此地址', '請在集合地點下拉選單中點選一個有效的台灣地標或地址');
+          Alert.alert(
+            language === 'zh-TW' ? '找不到此地址' : 'Address Not Found',
+            language === 'zh-TW' ? '請在集合地點下拉選單中點選一個有效的台灣地標或地址' : 'Please select a valid location from suggestions.'
+          );
           return;
         }
       }
 
       const parsedMax = Math.min(50, Math.max(2, parseInt(maxPeople, 10) || 4));
-      const startsAtISO = parseStartsAtISO(timeText);
+
+      const timeMatch = String(timeText || '').trim().match(/(\d{1,2})\s*[:：]\s*(\d{2})/);
+      if (!timeMatch) {
+        setSubmitting(false);
+        Alert.alert(
+          language === 'zh-TW' ? '時間格式錯誤' : 'Time Format Error',
+          language === 'zh-TW' ? '請輸入 24 小時制時間，例如 19:30 或 14:00' : 'Please enter 24-hour format time, e.g., 19:30 or 14:00'
+        );
+        return;
+      }
+      const hh = Math.min(23, Math.max(0, parseInt(timeMatch[1], 10)));
+      const mm = Math.min(59, Math.max(0, parseInt(timeMatch[2], 10)));
+      const pickedDay = dateOptions[selectedDayOffset] || dateOptions[0];
+      const targetDate = new Date(pickedDay.year, pickedDay.month, pickedDay.date, hh, mm, 0, 0);
+
+      if (targetDate.getTime() < Date.now() + 30 * 60 * 1000) {
+        setSubmitting(false);
+        Alert.alert(
+          language === 'zh-TW' ? '時間太近了' : 'Time Too Close',
+          language === 'zh-TW' ? '活動開始時間需距離現在至少 30 分鐘後，請改選較晚的時間或明天之後' : 'Start time must be at least 30 minutes in the future.'
+        );
+        return;
+      }
+      const startsAtISO = targetDate.toISOString();
 
       await MeetupService.create({
         title: title.trim(),
@@ -446,11 +554,16 @@ export default function MeetupsScreen({ navigation }) {
       await loadMeetups();
 
       Alert.alert(
-        '活動已送出至後台審核',
-        `集合地點已綁定「${targetPlace.name}」（${targetPlace.lat.toFixed(4)}, ${targetPlace.lng.toFixed(4)}），管理員核准後將自動顯示於目標地標上！`
+        language === 'zh-TW' ? '活動已送出至後台審核' : 'Submitted for Review',
+        language === 'zh-TW'
+          ? `集合地點已綁定「${targetPlace.name}」（${targetPlace.lat.toFixed(4)}, ${targetPlace.lng.toFixed(4)}），管理員核准後將自動顯示於目標地標上！`
+          : `Location bound to "${targetPlace.name}". It will appear on the map once approved!`
       );
     } catch (err) {
-      Alert.alert('送出失敗', err?.message || '請確認網路連線或欄位格式後再試一次');
+      Alert.alert(
+        language === 'zh-TW' ? '送出失敗' : 'Submission Failed',
+        err?.message || (language === 'zh-TW' ? '請確認網路連線或欄位格式後再試一次' : 'Please check connection or inputs and retry.')
+      );
     } finally {
       setSubmitting(false);
     }
@@ -460,9 +573,15 @@ export default function MeetupsScreen({ navigation }) {
     try {
       await MeetupService.cancel(item.id);
       await loadMeetups();
-      Alert.alert('已取消', `已撤回「${item.title}」的審核申請`);
+      Alert.alert(
+        language === 'zh-TW' ? '已取消' : 'Cancelled',
+        language === 'zh-TW' ? `已撤回「${item.title}」的審核申請` : `Withdrew review request for "${item.title}".`
+      );
     } catch (err) {
-      Alert.alert('操作失敗', err?.message || '無法取消此活動');
+      Alert.alert(
+        language === 'zh-TW' ? '操作失敗' : 'Failed',
+        err?.message || (language === 'zh-TW' ? '無法取消此活動' : 'Cannot cancel this meetup.')
+      );
     }
   };
 
@@ -470,28 +589,40 @@ export default function MeetupsScreen({ navigation }) {
     try {
       await MeetupService.join(item.id, (userProfile?.name || '探索玩家').trim().slice(0, 30));
       await loadMeetups();
-      Alert.alert('報名成功', `已加入「${item.title}」，可點擊導航前往集合地點！`);
+      Alert.alert(
+        language === 'zh-TW' ? '報名成功' : 'Joined Successfully',
+        language === 'zh-TW' ? `已加入「${item.title}」，可點擊導航前往集合地點！` : `Joined "${item.title}"! Tap Navigate to view route.`
+      );
     } catch (err) {
-      Alert.alert('無法報名', err?.message || '此活動可能已額滿或已開始');
+      Alert.alert(
+        language === 'zh-TW' ? '無法報名' : 'Cannot Join',
+        err?.message || (language === 'zh-TW' ? '此活動可能已額滿或已開始' : 'Meetup might be full or already started.')
+      );
     }
   };
 
   const handleLeaveMeetup = (item) => {
     Alert.alert(
-      '取消報名',
-      `確定要取消參加「${item.title}」嗎？`,
+      language === 'zh-TW' ? '取消報名' : 'Cancel RSVP',
+      language === 'zh-TW' ? `確定要取消參加「${item.title}」嗎？` : `Are you sure you want to leave "${item.title}"?`,
       [
-        { text: '先不要', style: 'cancel' },
+        { text: language === 'zh-TW' ? '先不要' : 'Cancel', style: 'cancel' },
         {
-          text: '確定取消',
+          text: language === 'zh-TW' ? '確定取消' : 'Leave Meetup',
           style: 'destructive',
           onPress: async () => {
             try {
               await MeetupService.leave(item.id);
               await loadMeetups();
-              Alert.alert('已取消報名', `已退出「${item.title}」`);
+              Alert.alert(
+                language === 'zh-TW' ? '已取消報名' : 'Left Meetup',
+                language === 'zh-TW' ? `已退出「${item.title}」` : `You have left "${item.title}".`
+              );
             } catch (err) {
-              Alert.alert('取消失敗', err?.message || '請稍後再試一次');
+              Alert.alert(
+                language === 'zh-TW' ? '取消失敗' : 'Error',
+                err?.message || (language === 'zh-TW' ? '請稍後再試一次' : 'Please try again later.')
+              );
             }
           },
         },
@@ -519,7 +650,7 @@ export default function MeetupsScreen({ navigation }) {
         >
           <Ionicons name="chevron-back" size={20} color="#0F172A" />
         </TouchableOpacity>
-          <View style={{ flex: 1 }}>
+        <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>{ui.title}</Text>
           <Text style={styles.headerSub}>
             {ui.basePrefix}{isDemo ? ui.demoPlace : placeLabel || 'GPS'}
@@ -557,10 +688,10 @@ export default function MeetupsScreen({ navigation }) {
       ) : displayedList.length === 0 ? (
         <View style={styles.centerBox}>
           <Ionicons name="people-outline" size={44} color="#94A3B8" />
-            <Text style={styles.emptyTitle}>
-              {activeTab === 'pending' ? ui.emptyPending : ui.emptyApproved}
-            </Text>
-            <Text style={styles.emptySub}>{ui.emptySub}</Text>
+          <Text style={styles.emptyTitle}>
+            {activeTab === 'pending' ? ui.emptyPending : ui.emptyApproved}
+          </Text>
+          <Text style={styles.emptySub}>{ui.emptySub}</Text>
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.listContent}>
@@ -677,20 +808,20 @@ export default function MeetupsScreen({ navigation }) {
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
-              <Text style={styles.inputLabel}>活動主題 *</Text>
+              <Text style={styles.inputLabel}>{ui.labelTitle}</Text>
               <TextInput
                 style={styles.input}
-                placeholder="例如：台北101美食聚會 / 華山咖啡語言交換"
+                placeholder={ui.phTitle}
                 value={title}
                 onChangeText={setTitle}
               />
 
-              <Text style={styles.inputLabel}>集合地點 *（輸入關鍵字選擇正確地址）</Text>
+              <Text style={styles.inputLabel}>{ui.labelLoc}</Text>
               <View style={styles.searchBoxWrap}>
                 <Ionicons name="search" size={16} color="#64748B" />
                 <TextInput
                   style={styles.searchBoxInput}
-                  placeholder="搜尋地標或地址，例如：台北101、華山文創..."
+                  placeholder={ui.phLoc}
                   value={locationQuery}
                   onChangeText={(txt) => {
                     setLocationQuery(txt);
@@ -713,7 +844,7 @@ export default function MeetupsScreen({ navigation }) {
 
               {selectedPlace && (
                 <Text style={styles.lockedCoordText}>
-                  ✅ 已鎖定座標（{selectedPlace.lat.toFixed(4)}, {selectedPlace.lng.toFixed(4)}）：{selectedPlace.fullAddress}
+                  {ui.lockedCoord}（{selectedPlace.lat.toFixed(4)}, {selectedPlace.lng.toFixed(4)}）：{selectedPlace.fullAddress}
                 </Text>
               )}
 
@@ -743,17 +874,40 @@ export default function MeetupsScreen({ navigation }) {
                 </View>
               )}
 
+              <Text style={styles.inputLabel}>{ui.labelDate}</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
+              >
+                {dateOptions.map((d) => {
+                  const active = selectedDayOffset === d.offset;
+                  return (
+                    <TouchableOpacity
+                      key={d.offset}
+                      style={[styles.dateChip, active && styles.dateChipActive]}
+                      onPress={() => setSelectedDayOffset(d.offset)}
+                    >
+                      <Text style={[styles.dateChipText, active && styles.dateChipTextActive]}>
+                        {d.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>活動時間（需距今 30 分鐘後）</Text>
+                  <Text style={styles.inputLabel}>{ui.labelTime}</Text>
                   <TextInput
                     style={styles.input}
+                    placeholder={ui.phTime}
                     value={timeText}
                     onChangeText={setTimeText}
                   />
                 </View>
                 <View style={{ width: 96 }}>
-                  <Text style={styles.inputLabel}>人數上限</Text>
+                  <Text style={styles.inputLabel}>{ui.labelMax}</Text>
                   <TextInput
                     style={styles.input}
                     keyboardType="number-pad"
@@ -763,11 +917,11 @@ export default function MeetupsScreen({ navigation }) {
                 </View>
               </View>
 
-              <Text style={styles.inputLabel}>活動簡介</Text>
+              <Text style={styles.inputLabel}>{ui.labelDesc}</Text>
               <TextInput
                 style={[styles.input, { height: 74, textAlignVertical: 'top' }]}
                 multiline
-                placeholder="簡單說明聚會內容、語言或注意事項..."
+                placeholder={ui.phDesc}
                 value={description}
                 onChangeText={setDescription}
               />
@@ -1012,4 +1166,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   submitBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  dateChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  dateChipActive: {
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
+  },
+  dateChipText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  dateChipTextActive: {
+    color: '#FFFFFF',
+  },
 });
